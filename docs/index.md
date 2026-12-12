@@ -67,7 +67,7 @@ This is outside the scope of this project, but here is how you can do it:
 
 - Install the `wine`, `gcc-mingw-w64` and `make` packages.
 - Open a terminal in the directory that contains this file and run `make`.
-- The compiled executable will be located in `build/bridge.exe`.
+- The compiled executable will be located in `dist/bridge.exe`.
 
 ---
 

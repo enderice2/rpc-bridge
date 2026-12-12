@@ -37,7 +37,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: bridge
-          path: build
+          path: dist
 
   nightly:
     if: github.event_name != 'pull_request'

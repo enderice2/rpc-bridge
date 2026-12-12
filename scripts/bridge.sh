@@ -9,11 +9,8 @@
 BRIDGE_PATH="$(dirname "$0")/bridge.exe"
 export BRIDGE_PATH
 
-#  The "--steam" option prevents the game from
-# hanging as "running" in Steam after it is closed.
-#  This is done by creating a dummy service with
-# startup type SERVICE_DEMAND_START so this service
-# is only started when we use this script.
+# The "--steam" option prevents the game from hanging as "running" in Steam after it is closed.
+# This is done by creating a dummy service with startup type SERVICE_DEMAND_START so this service is only started when we use this script.
 BRIDGE_CMD="$BRIDGE_PATH --steam"
 
 # Linux

@@ -1,28 +1,60 @@
-C_SOURCES = $(shell find ./ -type f -name '*.c')
-C_OBJECTS = $(C_SOURCES:.c=.o)
+CC      := x86_64-w64-mingw32-gcc
+WINDRES := x86_64-w64-mingw32-windres
+
+BUILD_DIR ?= build
+OBJROOT   := $(BUILD_DIR)/obj
+DEPROOT   := $(BUILD_DIR)/dep
+OUTROOT   ?= $(BUILD_DIR)
+
+C_SOURCES   = $(shell find ./ -type f -name '*.c' -print  2>/dev/null)
+RC_SOURCES  = $(shell find ./ -type f -name '*.rc' -print 2>/dev/null)
+
+C_OBJS  := $(addprefix $(OBJROOT)/,$(C_SOURCES:.c=.o))
+RC_OBJS := $(addprefix $(OBJROOT)/,$(RC_SOURCES:.rc=.res))
+
+OBJS := $(C_OBJS) $(RC_OBJS)
+DEPS := $(patsubst $(OBJROOT)/%.o,$(DEPROOT)/%.d,$(C_OBJS))
 
 # Inside CI where git is not available, we can use GIT_DEFAULT_HEAD_MESSAGE to set a default value for GIT_COMMIT and GIT_BRANCH.
 GIT_DEFAULT_HEAD_MESSAGE ?= unknown
 GIT_COMMIT = $(shell git rev-parse --short HEAD      2>/dev/null || echo $(GIT_DEFAULT_HEAD_MESSAGE))
 GIT_BRANCH = $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo $(GIT_DEFAULT_HEAD_MESSAGE))
 
-CWARNFLAGS = -Wno-int-conversion -Wno-incompatible-pointer-types
+CFLAGS := \
+	-std=c17 \
+	-DGIT_COMMIT='"$(GIT_COMMIT)"' \
+	-DGIT_BRANCH='"$(GIT_BRANCH)"'
 
-CFLAGS = -std=c17 -DGIT_COMMIT='"$(GIT_COMMIT)"' -DGIT_BRANCH='"$(GIT_BRANCH)"'
-LFLAGS = -lgdi32 -lws2_32 -lversion -Wl,--export-all-symbols
+LDFLAGS := \
+	-lgdi32 \
+	-lws2_32 \
+	-lversion \
+	-Wl,--export-all-symbols
 
-# DBGFLAGS = -g -O0 -ggdb3 -Wall
+WARNFLAGS := \
+	-Wno-int-conversion \
+	-Wno-incompatible-pointer-types
+
+ifeq ($(BRIDGE_DEBUG),1)
+DBGFLAGS = -g -O0 -ggdb3 -Wall
+endif
 
 all: build
 
-build: $(C_OBJECTS)
-	$(info Linking)
-	x86_64-w64-mingw32-windres bridge.rc -O coff -o bridge.res
-	x86_64-w64-mingw32-gcc $(C_OBJECTS) bridge.res $(LFLAGS) $(DBGFLAGS) -o ../build/bridge.exe
+build: $(OUTROOT)/bridge.exe
 
-%.o: %.c
-	$(info Compiling $<)
-	x86_64-w64-mingw32-gcc $(CFLAGS) $(CWARNFLAGS) $(DBGFLAGS) -c $< -o $@
+$(OUTROOT)/bridge.exe: $(OBJS)
+	$(CC) $(OBJS) $(LDFLAGS) $(WARNFLAGS) $(DBGFLAGS) -o $@
+
+$(OBJROOT)/%.o: %.c
+	@mkdir -p $(dir $@) $(dir $(DEPROOT)/$*)
+	$(CC) $(CFLAGS) -MMD -MP -MF $(DEPROOT)/$*.d $(WARNFLAGS) $(DBGFLAGS) -c $< -o $@
+
+$(OBJROOT)/%.res: %.rc
+	@mkdir -p $(dir $@) $(dir $(DEPROOT)/$*)
+	$(WINDRES) $< -O coff -o $@
+
+-include $(DEPS)
 
 clean:
-	rm -f $(C_OBJECTS) ../build/bridge.exe bridge.res
+	rm -rf $(BUILD_DIR)

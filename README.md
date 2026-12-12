@@ -81,9 +81,9 @@ More details on how to install the LaunchAgent can be found in the [documentatio
 
 ## Compiling from source
 
-- Install the `wine`, `gcc-mingw-w64` and `make` packages.
+- Install the `gcc-mingw-w64`, `git` and `make` packages.
 - Open a terminal in the directory that contains this file and run `make`.
-- The compiled executable will be located in `build/bridge.exe`.
+- The compiled executable will be located in `dist/bridge.exe`.
 
 ## Packaging Status
 

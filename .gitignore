@@ -1,4 +1,7 @@
+src/build
+dist
 *.o
+*.d
 *.exe
 *.res
 *.elf
