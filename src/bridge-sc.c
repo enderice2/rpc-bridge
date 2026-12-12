@@ -2,6 +2,8 @@
 #include <assert.h>
 #include <stdio.h>
 
+#include "bridge.h"
+
 #define __linux_read 3
 #define __linux_write 4
 #define __linux_open 5
@@ -63,9 +65,6 @@ typedef struct
 } SC_BRIDGE_THREAD;
 
 /* Shared with main file */
-VOID ExitBridge(UINT uExitCode);
-void BridgeLog(char const *fmt, ...);
-LPTSTR GetErrorMessage();
 extern BOOL RunningAsService;
 extern BOOL RetryNewConnection;
 extern BOOL IsLinux;
@@ -255,7 +254,7 @@ static char *sc_getenv(const char *name)
 	return result;
 }
 
-int SC_ConnectToSocket()
+static int SC_ConnectToSocket()
 {
 	const char *runtime;
 	if (IsLinux)
@@ -273,7 +272,7 @@ int SC_ConnectToSocket()
 			{
 				BridgeLog("IPC directory does not exist: %s. If you're on MacOS, see the github guide on how to install the launchd service.", runtime);
 
-				int result = MessageBox(NULL, "IPC directory does not exist\nDo you want to open the installation guide?",
+				int result = MessageBox(hwnd, "IPC directory does not exist\nDo you want to open the installation guide?",
 										"Directory not found",
 										MB_YESNO | MB_ICONSTOP);
 				if (result == IDYES)
@@ -330,12 +329,13 @@ int SC_ConnectToSocket()
 	}
 
 	if (!RunningAsService)
-		MessageBox(NULL, "Failed to connect to Discord",
+		MessageBox(hwnd, "Failed to connect to Discord",
 				   "Socket Connection failed", MB_OK | MB_ICONSTOP);
 	ExitBridge(1);
+	return -1;
 }
 
-void SC_PipeBufferInThread(LPVOID lpParam)
+static void SC_PipeBufferInThread(LPVOID lpParam)
 {
 	SC_BRIDGE_THREAD *bt = (SC_BRIDGE_THREAD *)lpParam;
 	BridgeLog("SC IN thread fd:%d pipe:%#x", bt->fd, bt->hPipe);
@@ -409,7 +409,7 @@ void SC_PipeBufferInThread(LPVOID lpParam)
 	}
 }
 
-void SC_PipeBufferOutThread(LPVOID lpParam)
+static void SC_PipeBufferOutThread(LPVOID lpParam)
 {
 	SC_BRIDGE_THREAD *bt = (SC_BRIDGE_THREAD *)lpParam;
 	BridgeLog("SC OUT thread fd:%d pipe:%#x", bt->fd, bt->hPipe);
@@ -467,7 +467,7 @@ void SC_CreateBridge()
 		CloseHandle(hTest);
 		BridgeLog("SC hPipe already exists");
 		if (!RunningAsService)
-			MessageBox(NULL, "Pipe already exists", "Error", MB_OK | MB_ICONSTOP);
+			MessageBox(hwnd, "Pipe already exists", "Error", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
 
@@ -480,7 +480,7 @@ void SC_CreateBridge()
 	{
 		BridgeLog("SC Failed to create hPipe: %d", GetLastError());
 		if (!RunningAsService)
-			MessageBox(NULL, GetErrorMessage(), "Failed to create pipe", MB_OK | MB_ICONSTOP);
+			MessageBox(hwnd, GetErrorMessage(), "Failed to create pipe", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
 
@@ -493,7 +493,7 @@ Reconnect:
 		/* The client may connect between pipe creation and ConnectNamedPipe; MSDN treats that as a successful connection. */
 		BridgeLog("SC Failed to connect hPipe: %d", GetLastError());
 		if (!RunningAsService)
-			MessageBox(NULL, GetErrorMessage(), NULL, MB_OK | MB_ICONSTOP);
+			MessageBox(hwnd, GetErrorMessage(), NULL, MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
 	BridgeLog("SC hPipe connected");
@@ -512,7 +512,7 @@ Reconnect:
 	{
 		BridgeLog("SC Failed to create threads: %s", GetErrorMessage());
 		if (!RunningAsService)
-			MessageBox(NULL, GetErrorMessage(), "Failed to create threads", MB_OK | MB_ICONSTOP);
+			MessageBox(hwnd, GetErrorMessage(), "Failed to create threads", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
 

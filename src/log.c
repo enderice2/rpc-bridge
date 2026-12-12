@@ -1,15 +1,12 @@
 #include <windows.h>
 #include <stdio.h>
-#include <time.h>
+
+#include "bridge.h"
 
 static FILE *g_logFile = NULL;
 static HANDLE g_logMutex = NULL;
 
-extern BOOL RunningAsService;
-
-VOID ExitBridge(UINT uExitCode);
-
-void mutex_lock()
+static void mutex_lock()
 {
 	if (g_logMutex)
 	{
@@ -27,7 +24,7 @@ void mutex_lock()
 	}
 }
 
-void mutex_unlock()
+static void mutex_unlock()
 {
 	if (g_logMutex)
 		ReleaseMutex(g_logMutex);
@@ -126,7 +123,7 @@ void LogInit()
 	{
 		printf("Failed to open log file: %ld\n", GetLastError());
 		if (!RunningAsService)
-			MessageBox(NULL, "Failed to open log file", "Error", MB_OK | MB_ICONERROR);
+			MessageBox(hwnd, "Failed to open log file", "Error", MB_OK | MB_ICONERROR);
 		ExitBridge(1);
 	}
 
@@ -135,7 +132,7 @@ void LogInit()
 	{
 		printf("Failed to create log mutex: %ld\n", GetLastError());
 		if (!RunningAsService)
-			MessageBox(NULL, "Failed to create log mutex", "Error", MB_OK | MB_ICONERROR);
+			MessageBox(hwnd, "Failed to create log mutex", "Error", MB_OK | MB_ICONERROR);
 		ExitBridge(1);
 	}
 

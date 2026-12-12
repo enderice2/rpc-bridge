@@ -1,29 +1,16 @@
 #include <namedpipeapi.h>
 #include <windows.h>
 #include <winuser.h>
-#include <assert.h>
 #include <stdio.h>
 
-#define O_RDONLY 00
-
-#define __darwin_MAP_ANON 0x1000
-
-#define SYS_SOCKET 1
-#define SYS_CONNECT 3
+#include "bridge.h"
 
 #define likely(expr) (__builtin_expect(!!(expr), 1))
 #define unlikely(expr) (__builtin_expect(!!(expr), 0))
 
-#define force_inline \
-	__inline__       \
-		__attribute__((__always_inline__, __gnu_inline__))
-#define naked __attribute__((naked))
-
 #define BUFFER_LENGTH 2048
 
 typedef unsigned short sa_family_t;
-typedef char *caddr_t;
-typedef unsigned socklen_t;
 struct sockaddr_un
 {
 	sa_family_t sun_family; /* AF_UNIX */
@@ -36,13 +23,7 @@ typedef struct
 	HANDLE hPipe;
 } BRIDGE_THREAD;
 
-VOID ExitBridge(UINT uExitCode);
-void BridgeLogRaw(char const *fmt, ...);
-void BridgeLog(char const *fmt, ...);
-LPTSTR GetErrorMessage();
-extern BOOL RunningAsService;
 BOOL RetryNewConnection;
-BOOL IsLinux;
 HANDLE hOut = NULL;
 HANDLE hIn = NULL;
 
@@ -88,7 +69,7 @@ char *getenv_custom(const char *name)
 				if (strncmp(entry, name, nameLen) == 0 && entry[nameLen] == '=')
 				{
 					BridgeLog("/proc/self/environ \"%s\" -> \"%s\"",
-						  name, entry + nameLen + 1);
+							  name, entry + nameLen + 1);
 					return entry + nameLen + 1;
 				}
 				entry += strlen(entry) + 1;
@@ -143,7 +124,7 @@ const char *FindIPC()
 	{
 		BridgeLog("IPC directory does not exist: %s. Check the github guide on how to install the launchd service.", runtime);
 
-		int result = MessageBox(NULL, "IPC directory does not exist\nDo you want to open the installation guide?",
+		int result = MessageBox(hwnd, "IPC directory does not exist\nDo you want to open the installation guide?",
 								"Directory not found",
 								MB_YESNO | MB_ICONSTOP);
 		if (result == IDYES)
@@ -165,7 +146,7 @@ SOCKET ConnectToSocket()
 		BridgeLog("Failed to find IPC directory");
 		if (!RunningAsService)
 		{
-			MessageBox(NULL, "Failed to find IPC directory.",
+			MessageBox(hwnd, "Failed to find IPC directory.",
 					   "Directory not found",
 					   MB_OK | MB_ICONSTOP);
 		}
@@ -205,7 +186,7 @@ SOCKET ConnectToSocket()
 				if (WSAGetLastError() == WSAEAFNOSUPPORT)
 				{
 					BridgeLog("AF_UNIX sockets not supported on this version of Wine/Proton!\nv1.4.0.1 is the version that works for you: https://github.com/enderice2/rpc-bridge/releases/tag/v1.4.0.1");
-					int result = MessageBox(NULL, "AF_UNIX sockets not supported on this version of Wine/Proton!\nUse an older version of bridge (v1.4.0.1) or install a newer version of Wine/Proton.\n\nDo you want to open the download page for v1.4.0.1?",
+					int result = MessageBox(hwnd, "AF_UNIX sockets not supported on this version of Wine/Proton!\nUse an older version of bridge (v1.4.0.1) or install a newer version of Wine/Proton.\n\nDo you want to open the download page for v1.4.0.1?",
 											NULL, MB_YESNO | MB_ICONQUESTION);
 					if (result == IDYES)
 						ShellExecute(NULL, "open", "https://github.com/enderice2/rpc-bridge/releases/tag/v1.4.0.1", NULL, NULL, SW_SHOWNORMAL);
@@ -235,9 +216,10 @@ SOCKET ConnectToSocket()
 	}
 
 	if (!RunningAsService)
-		MessageBox(NULL, "Failed to connect to Discord",
+		MessageBox(hwnd, "Failed to connect to Discord",
 				   "Socket Connection failed", MB_OK | MB_ICONSTOP);
 	ExitBridge(1);
+	return -1;
 }
 
 void PipeBufferInThread(LPVOID lpParam)
@@ -422,58 +404,33 @@ void PipeBufferOutThread(LPVOID lpParam)
 
 void CreateBridge()
 {
+	BridgeLog("Checking if AF_UNIX sockets are supported");
+	switch (CheckAFUNIXSupport())
 	{
-		BridgeLog("Checking if AF_UNIX sockets are supported");
-		WSADATA wsa;
-		WSAStartup(MAKEWORD(2, 2), &wsa);
-		SOCKET probe = socket(AF_UNIX, SOCK_STREAM, 0);
-		if (probe == INVALID_SOCKET && WSAGetLastError() == WSAEAFNOSUPPORT)
-		{
-			/* Wine 11.5+ traps raw syscalls (Syscall User Dispatch), so the fallback only
-			 * works on older Wine and Proton; newer Wine needs Staging's AF_UNIX support. */
-			HMODULE hNTdll = GetModuleHandle("ntdll.dll");
-			const char *(CDECL * wine_get_version)(void) = (void *)GetProcAddress(hNTdll, "wine_get_version");
-			const char *(CDECL * wine_get_build_id)(void) = (void *)GetProcAddress(hNTdll, "wine_get_build_id");
-			const char *version = wine_get_version ? wine_get_version() : "0.0";
-			const char *build_id = wine_get_build_id ? wine_get_build_id() : "";
-			int major = 0, minor = 0;
-			sscanf(version, "%d.%d", &major, &minor);
-			BOOL syscallsTrapped = major > 11 || (major == 11 && minor >= 5);
-			BridgeLog("Wine %s (%s)", version, build_id);
-			if (syscallsTrapped && strstr(build_id, "Staging") == NULL)
-			{
-				BridgeLog("Wine 11.5 and newer need AF_UNIX sockets, which only Wine Staging implements.");
-				BridgeLog("Please install \"winehq-staging\" package: https://wiki.winehq.org/Wine-Staging");
-				if (!RunningAsService)
-					MessageBox(NULL, "Wine 11.5 and newer need AF_UNIX sockets, which only Wine Staging implements.\nPlease use the Staging branch.",
-							   "Error", MB_OK | MB_ICONSTOP);
-				ExitBridge(1);
-			}
-
-			BridgeLog("AF_UNIX not supported, using syscall fallback");
-			WSACleanup();
-
-			BridgeLog("Using syscall fallback");
-			SC_CreateBridge();
-			return;
-		}
-		else if (probe != INVALID_SOCKET)
-		{
-			BridgeLog("AF_UNIX sockets supported, using normal socket code");
-			closesocket(probe);
-		}
-		else
-		{
-			BridgeLog("socket() failed: %d", WSAGetLastError());
-			WSACleanup();
-			if (!RunningAsService)
-			{
-				MessageBox(NULL, WSAGetLastError(),
-						   "Failed to create socket",
-						   MB_OK | MB_ICONSTOP);
-			}
-			ExitBridge(1);
-		}
+	case BRIDGE_AFUNIX_NOT_SUPPORTED:
+	{
+		BridgeLog("Wine 11.5 and newer need AF_UNIX sockets, which only Wine Staging implements.");
+		BridgeLog("Please install \"winehq-staging\" package: https://wiki.winehq.org/Wine-Staging");
+		if (!RunningAsService)
+			MessageBox(hwnd, "Wine 11.5 and newer need AF_UNIX sockets, which only Wine Staging implements.\nPlease use the Staging branch.",
+					   "Error", MB_OK | MB_ICONSTOP);
+		ExitBridge(1);
+	}
+	case BRIDGE_AFUNIX_SYSCALL_FALLBACK:
+	{
+		BridgeLog("AF_UNIX not supported, using syscall fallback");
+		WSACleanup();
+		BridgeLog("Using syscall fallback");
+		SC_CreateBridge();
+		return;
+	}
+	case BRIDGE_AFUNIX_SUPPORTED:
+	{
+		BridgeLog("AF_UNIX sockets supported, using normal socket code");
+		break;
+	}
+	default:
+		ExitBridge(1);
 	}
 
 	LPCTSTR lpszPipename = TEXT("\\\\.\\pipe\\discord-ipc-0");
@@ -483,10 +440,10 @@ void CreateBridge()
 	if (hTest != INVALID_HANDLE_VALUE)
 	{
 		CloseHandle(hTest);
-		BridgeLog("hPipe already exists: %s", GetErrorMessage());
+		BridgeLog("Another bridge instance is already running (pipe %s exists)", lpszPipename);
 		if (!RunningAsService)
 		{
-			MessageBox(NULL, GetErrorMessage(),
+			MessageBox(hwnd, GetErrorMessage(),
 					   "Pipe already exists",
 					   MB_OK | MB_ICONSTOP);
 		}
@@ -504,7 +461,7 @@ void CreateBridge()
 		BridgeLog("Failed to create hPipe: %d", GetLastError());
 		if (!RunningAsService)
 		{
-			MessageBox(NULL, GetErrorMessage(),
+			MessageBox(hwnd, GetErrorMessage(),
 					   "Failed to create pipe",
 					   MB_OK | MB_ICONSTOP);
 		}
@@ -520,7 +477,7 @@ Reconnect:
 		/* The client may connect between pipe creation and ConnectNamedPipe; MSDN treats that as a successful connection. */
 		BridgeLog("Failed to connect to hPipe: %d", GetLastError());
 		if (!RunningAsService)
-			MessageBox(NULL, GetErrorMessage(),
+			MessageBox(hwnd, GetErrorMessage(),
 					   NULL, MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
@@ -532,7 +489,7 @@ Reconnect:
 		BridgeLog("Failed to connect to socket");
 		if (!RunningAsService)
 		{
-			MessageBox(NULL, "Failed to connect to socket",
+			MessageBox(hwnd, "Failed to connect to socket",
 					   "Connection failed", MB_OK | MB_ICONSTOP);
 		}
 		ExitBridge(1);
@@ -552,7 +509,7 @@ Reconnect:
 	{
 		BridgeLog("Failed to create threads: %s", GetErrorMessage());
 		if (!RunningAsService)
-			MessageBox(NULL, GetErrorMessage(),
+			MessageBox(hwnd, GetErrorMessage(),
 					   "Failed to create threads", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}

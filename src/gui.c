@@ -1,257 +1,321 @@
-#include <windowsx.h>
 #include <windows.h>
 #include <winuser.h>
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "resource.h"
+#include "bridge.h"
 
-/**
- * The entire code could be better written, but at least it works.
- *
- * This will make installation and removal of the bridge WAY easier.
- */
+#define BRIDGE_EXE "C:\\windows\\bridge.exe"
+#define BRIDGE_SERVICE_NAME "rpc-bridge"
 
-VOID ExitBridge(UINT uExitCode);
-LPTSTR GetErrorMessage();
-void BridgeLog(char const *fmt, ...);
-void InstallService(int ServiceStartType, LPCSTR Path);
-void RemoveService();
-void CreateBridge();
-extern BOOL IsLinux;
+#define IDC_START 1
+#define IDC_INSTALL 2
+#define IDC_REMOVE 3
+#define IDC_LABEL 4
+#define IDT_REFRESH 1
+
+#define BTN_BASE (WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP)
 
 HWND hwnd = NULL;
 HANDLE hBridge = NULL;
 BOOL gIsUpdate = FALSE;
+static BOOL gLocalRunning = FALSE;
+static BRIDGE_UPDATER gInstalled = BRIDGE_NOT_INSTALLED;
 extern HANDLE hOut;
 extern HANDLE hIn;
 
 typedef struct
 {
-	WORD major, minor, patch, build;
-} Version;
+	BOOL exists;
+	BOOL running;
+} SERVICE_STATE;
 
-typedef enum
+static SERVICE_STATE QueryServiceState()
 {
-	BRIDGE_NOT_INSTALLED = 0,
-	BRIDGE_INSTALLED,
-	BRIDGE_INSTALLED_NEWER,
-	BRIDGE_INSTALLED_OLDER,
-} BRIDGE_UPDATER;
+	SERVICE_STATE state;
+	state.exists = FALSE;
+	state.running = FALSE;
 
-Version GetFileVersion(const char *path)
-{
-	Version v = {0};
-	DWORD dwHandle;
-	DWORD dwSize = GetFileVersionInfoSize(path, &dwHandle);
-	if (dwSize == 0)
-		return v;
+	SC_HANDLE schSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_CONNECT);
+	if (schSCManager == NULL)
+		return state;
 
-	void *pData = LocalAlloc(LPTR, dwSize);
-	if (!pData)
-		return v;
-
-	if (GetFileVersionInfo(path, dwHandle, dwSize, pData))
+	SC_HANDLE schService = OpenService(schSCManager, BRIDGE_SERVICE_NAME,
+									   SERVICE_QUERY_STATUS);
+	if (schService != NULL)
 	{
-		VS_FIXEDFILEINFO *pInfo;
-		UINT uLen;
-		if (VerQueryValue(pData, "\\", (void **)&pInfo, &uLen))
+		state.exists = TRUE;
+
+		SERVICE_STATUS status;
+		if (QueryServiceStatus(schService, &status))
 		{
-			v.major = HIWORD(pInfo->dwFileVersionMS);
-			v.minor = LOWORD(pInfo->dwFileVersionMS);
-			v.patch = HIWORD(pInfo->dwFileVersionLS);
-			v.build = LOWORD(pInfo->dwFileVersionLS);
+			state.running = status.dwCurrentState == SERVICE_RUNNING ||
+							status.dwCurrentState == SERVICE_START_PENDING ||
+							status.dwCurrentState == SERVICE_STOP_PENDING;
 		}
+
+		CloseServiceHandle(schService);
 	}
-	LocalFree(pData);
-	return v;
+
+	CloseServiceHandle(schSCManager);
+	return state;
 }
 
-BRIDGE_UPDATER CheckInstalledVersion()
+static void SetControlText(HWND control, const char *text)
 {
-	if (GetFileAttributes("C:\\windows\\bridge.exe") == INVALID_FILE_ATTRIBUTES)
-		return BRIDGE_NOT_INSTALLED;
+	char current[128];
 
-	Version installed = GetFileVersion("C:\\windows\\bridge.exe");
-	if (installed.major == 0 && installed.minor == 0)
-		return BRIDGE_INSTALLED_OLDER;
+	if (control == NULL)
+		return;
 
-	char currentPath[MAX_PATH];
-	GetModuleFileName(NULL, currentPath, MAX_PATH);
-	Version current = GetFileVersion(currentPath);
-
-	BridgeLog("Installed version: %d.%d.%d.%d", installed.major, installed.minor, installed.patch, installed.build);
-	BridgeLog("Current version:   %d.%d.%d.%d", current.major, current.minor, current.patch, current.build);
-
-	ULONGLONG inst = ((ULONGLONG)installed.major << 48) | ((ULONGLONG)installed.minor << 32) | ((ULONGLONG)installed.patch << 16) | (ULONGLONG)installed.build;
-	ULONGLONG curr = ((ULONGLONG)current.major << 48) | ((ULONGLONG)current.minor << 32) | ((ULONGLONG)current.patch << 16) | (ULONGLONG)current.build;
-
-	if (inst < curr)
-		return BRIDGE_INSTALLED_OLDER;
-	else if (inst > curr)
-		return BRIDGE_INSTALLED_NEWER;
-	return BRIDGE_INSTALLED;
+	GetWindowText(control, current, sizeof(current));
+	if (strcmp(current, text) != 0)
+		SetWindowText(control, text);
 }
 
-VOID HandleStartButton(BOOL Silent)
+static void SetControlEnabled(HWND control, BOOL enabled)
 {
-	static BOOL IsAlreadyRunning = FALSE;
-	if (IsAlreadyRunning)
+	if (control == NULL)
+		return;
+
+	if (IsWindowEnabled(control) != enabled)
+		EnableWindow(control, enabled);
+}
+
+static void SetLabelText(HWND label, const char *text)
+{
+	char current[256];
+
+	if (label == NULL)
+		return;
+
+	GetWindowText(label, current, sizeof(current));
+	if (strcmp(current, text) != 0)
 	{
-		HWND item = GetDlgItem(hwnd, 4);
-		SetWindowText(item, "Do you want to start, install or remove the bridge?");
-		RedrawWindow(item, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
-		item = GetDlgItem(hwnd, /* Start Button */ 1);
-		Button_SetText(item, "&Start");
-		EnableWindow(item, FALSE);
-		RedrawWindow(item, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+		SetWindowText(label, text);
+		InvalidateRect(label, NULL, TRUE);
+		UpdateWindow(label);
+	}
+}
 
-		BridgeLog("Killing %#x, %#lx and waiting for %#lx", hIn, hOut, hBridge);
-		if (hIn != NULL)
-			TerminateThread(hIn, 0);
-		if (hOut != NULL)
-			TerminateThread(hOut, 0);
+static void RefreshUI(BOOL checkVersion)
+{
+	BOOL fileExists;
+	SERVICE_STATE service;
+
+	if (hwnd == NULL)
+		return;
+
+	fileExists = FileExists(BRIDGE_EXE);
+	if (checkVersion || !fileExists)
+		gInstalled = CheckInstalledVersion();
+
+	service = QueryServiceState();
+
+	HWND btnStart = GetDlgItem(hwnd, IDC_START);
+	HWND btnInstall = GetDlgItem(hwnd, IDC_INSTALL);
+	HWND btnRemove = GetDlgItem(hwnd, IDC_REMOVE);
+	HWND label = GetDlgItem(hwnd, IDC_LABEL);
+
+	BOOL running = service.running || gLocalRunning;
+
+	/* Start / Stop */
+	SetControlText(btnStart, running ? "&Stop" : "&Start");
+	SetControlEnabled(btnStart, TRUE);
+
+	/* Install / Update / Installed */
+	gIsUpdate = FALSE;
+	if (gInstalled == BRIDGE_INSTALLED_OLDER)
+	{
+		gIsUpdate = TRUE;
+		SetControlText(btnInstall, "&Update");
+		SetControlEnabled(btnInstall, TRUE);
+	}
+	else if (gInstalled == BRIDGE_INSTALLED || gInstalled == BRIDGE_INSTALLED_NEWER)
+	{
+		SetControlText(btnInstall, "&Installed");
+		SetControlEnabled(btnInstall, FALSE);
+	}
+	else
+	{
+		SetControlText(btnInstall, "&Install");
+		SetControlEnabled(btnInstall, TRUE);
+	}
+
+	/* Remove is available if either the file or the service exists */
+	SetControlEnabled(btnRemove, fileExists || service.exists);
+
+	/* Status label */
+	if (service.running)
+		SetLabelText(label, "Bridge service is running...");
+	else if (gLocalRunning)
+		SetLabelText(label, "Bridge is running...");
+	else if (service.exists)
+		SetLabelText(label, "Bridge service is stopped.");
+	else if (fileExists)
+		SetLabelText(label, "Bridge is installed, but the service is not registered.");
+	else
+		SetLabelText(label, "Do you want to start, install or remove the bridge?");
+}
+
+static void StopLocalBridge(void)
+{
+	if (!gLocalRunning)
+		return;
+
+	BridgeLog("Stopping local bridge");
+	if (hIn != NULL)
+		TerminateThread(hIn, 0);
+	if (hOut != NULL)
+		TerminateThread(hOut, 0);
+
+	if (hBridge != NULL)
+	{
 		WaitForSingleObject(hBridge, INFINITE);
+		CloseHandle(hBridge);
+		hBridge = NULL;
+	}
 
-		EnableWindow(item, TRUE);
-		IsAlreadyRunning = FALSE;
+	gLocalRunning = FALSE;
+}
+
+VOID HandleStartButton()
+{
+	SERVICE_STATE service = QueryServiceState();
+
+	if (service.running)
+	{
+		if (!StopBridgeService())
+			MessageBox(hwnd, "Failed to stop service", "Error", MB_OK | MB_ICONSTOP);
 		return;
 	}
 
-	SC_HANDLE hSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-	if (hSCManager == NULL)
+	if (gLocalRunning)
 	{
-		BridgeLog("OpenSCManager failed: %s", GetErrorMessage());
-		return;
-	}
-
-	SC_HANDLE schService = OpenService(hSCManager, "rpc-bridge",
-									   SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG | SERVICE_START);
-	if (schService == NULL)
-	{
-		BridgeLog("Service doesn't exist");
-		CloseServiceHandle(hSCManager);
-
-		/* Service doesn't exist; running without any service */
-
-		hBridge = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)CreateBridge,
-							   NULL, 0, NULL);
-
-		HWND item = GetDlgItem(hwnd, /* Start Button */ 1);
-		Button_SetText(item, "&Stop");
-
-		/* FIXME: the Stop procedure is broken! There should be a stop procedure and not just killing threads. */
-		EnableWindow(item, FALSE);
-		item = GetDlgItem(hwnd, 4);
-		SetWindowText(item, "Bridge is running...");
-		IsAlreadyRunning = TRUE;
-		ShowWindow(hwnd, SW_MINIMIZE);
-		return;
-	}
-
-	DWORD dwBytesNeeded;
-	QueryServiceConfig(schService, NULL, 0, &dwBytesNeeded);
-	LPQUERY_SERVICE_CONFIG lpqsc = (LPQUERY_SERVICE_CONFIG)LocalAlloc(LPTR, dwBytesNeeded);
-	if (lpqsc == NULL)
-	{
-		BridgeLog("LocalAlloc failed: %s", GetErrorMessage());
-		CloseServiceHandle(schService);
-		CloseServiceHandle(hSCManager);
-		return;
-	}
-
-	if (!QueryServiceConfig(schService, lpqsc, dwBytesNeeded, &dwBytesNeeded))
-	{
-		BridgeLog("QueryServiceConfig failed: %s", GetErrorMessage());
-		CloseServiceHandle(schService);
-		CloseServiceHandle(hSCManager);
-		return;
-	}
-
-	if (StartService(schService, 0, NULL) == FALSE)
-	{
-		if (GetLastError() == ERROR_SERVICE_ALREADY_RUNNING)
-		{
-			CloseServiceHandle(schService);
-			CloseServiceHandle(hSCManager);
+		StopLocalBridge();
+		if (!service.exists)
 			return;
-		}
-		BridgeLog("StartService failed: %s", GetErrorMessage());
 	}
 
-	LocalFree(lpqsc);
-	CloseServiceHandle(schService);
-	CloseServiceHandle(hSCManager);
-	if (Silent == FALSE)
-		MessageBox(NULL, "Bridge service started successfully", "Info", MB_OK);
-	BridgeLog("Bridge service started successfully");
+	if (service.exists)
+	{
+		if (!StartBridgeService())
+			MessageBox(hwnd, "Failed to start service", "Error", MB_OK | MB_ICONSTOP);
+		return;
+	}
+
+	BridgeLog("Service doesn't exist, running bridge locally");
+
+	hBridge = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)CreateBridge,
+						   NULL, 0, NULL);
+	if (hBridge == NULL)
+	{
+		MessageBox(hwnd, "Failed to start bridge", "Error", MB_OK | MB_ICONSTOP);
+		return;
+	}
+
+	gLocalRunning = TRUE;
+	ShowWindow(hwnd, SW_MINIMIZE);
 }
 
 VOID HandleInstallButton()
 {
+	SERVICE_STATE service = QueryServiceState();
+	BOOL isUpdate = gInstalled == BRIDGE_INSTALLED_OLDER;
+
+	/* a local bridge also creates the discord-ipc-0 pipe, so the service
+	   could not start while it is running */
+	if (gLocalRunning)
+		StopLocalBridge();
+
+	if (service.running && !StopBridgeService())
+	{
+		BridgeLog("StopBridgeService: %s", GetErrorMessage());
+		MessageBox(hwnd, "Failed to stop service", "Error", MB_OK | MB_ICONSTOP);
+		return;
+	}
+
 	char currentPath[MAX_PATH];
 	GetModuleFileName(NULL, currentPath, MAX_PATH);
-
-	if (gIsUpdate)
+	if (!CopyFile(currentPath, BRIDGE_EXE, FALSE))
 	{
-		RemoveService();
-
-		if (!CopyFile(currentPath, "C:\\windows\\bridge.exe", FALSE))
+		BridgeLog("CopyFile: %s", GetErrorMessage());
+		if (GetLastError() == ERROR_SHARING_VIOLATION)
 		{
-			BridgeLog("CopyFile failed: %s", GetErrorMessage());
-			MessageBox(NULL, "Failed to copy bridge executable", "Error", MB_OK | MB_ICONSTOP);
+			MessageBox(hwnd,
+					   "Failed to copy bridge executable because it is in use.\n"
+					   "Please close the bridge and try again.",
+					   "Error", MB_OK | MB_ICONSTOP);
 			return;
 		}
 
-		InstallService(SERVICE_AUTO_START, "C:\\windows\\bridge.exe --service");
-		MessageBox(NULL, "Bridge updated successfully", "Info", MB_OK);
+		MessageBox(hwnd, "Failed to copy bridge executable", "Error", MB_OK | MB_ICONSTOP);
+		return;
 	}
+
+	if (!service.exists &&
+		!InstallService(SERVICE_AUTO_START, BRIDGE_EXE " --service"))
+	{
+		MessageBox(hwnd, "Failed to install service", "Error", MB_OK | MB_ICONSTOP);
+		return;
+	}
+
+	if (!StartBridgeService())
+	{
+		MessageBox(hwnd, "Failed to start service", "Error", MB_OK | MB_ICONSTOP);
+		return;
+	}
+
+	if (isUpdate)
+		MessageBox(hwnd, "Bridge updated successfully", "Info", MB_OK);
 	else
-	{
-		if (!CopyFile(currentPath, "C:\\windows\\bridge.exe", FALSE))
-		{
-			BridgeLog("CopyFile failed: %s", GetErrorMessage());
-			MessageBox(NULL, "Failed to copy bridge executable", "Error", MB_OK | MB_ICONSTOP);
-			return;
-		}
-
-		InstallService(SERVICE_AUTO_START, "C:\\windows\\bridge.exe --service");
-		MessageBox(NULL, "Bridge installed successfully", "Info", MB_OK);
-	}
-
-	HandleStartButton(TRUE);
-	ExitBridge(0);
+		MessageBox(hwnd, "Bridge installed successfully", "Info", MB_OK);
 }
 
 VOID HandleRemoveButton()
 {
-	RemoveService();
-	if (DeleteFile("C:\\windows\\bridge.exe"))
+	SERVICE_STATE service = QueryServiceState();
+
+	if (service.exists && !RemoveService())
 	{
-		MessageBox(NULL, "Bridge removed successfully", "Info", MB_OK);
-		ExitBridge(0);
+		BridgeLog("Failed to remove service: %s", GetErrorMessage());
 	}
 
-	DWORD err = GetLastError();
-	BridgeLog("DeleteFile failed (%d), trying delayed delete", err);
-
-	if (MoveFileEx("C:\\windows\\bridge.exe", NULL, MOVEFILE_DELAY_UNTIL_REBOOT))
+	if (DeleteFile(BRIDGE_EXE))
 	{
-		MessageBox(NULL,
+		MessageBox(hwnd, "Bridge removed successfully", "Info", MB_OK);
+		return;
+	}
+	else if (GetLastError() == ERROR_FILE_NOT_FOUND)
+		return;
+
+	BridgeLog("DeleteFile failed (%s), trying delayed delete", GetErrorMessage());
+
+	if (MoveFileEx(BRIDGE_EXE, NULL, MOVEFILE_DELAY_UNTIL_REBOOT))
+	{
+		MessageBox(hwnd,
 				   "Bridge service removed successfully.\n"
 				   "The bridge executable will be deleted on prefix restart.",
 				   "Info", MB_OK);
-		ExitBridge(0);
+		return;
 	}
 
 	BridgeLog("MoveFileEx failed: %s", GetErrorMessage());
-	MessageBox(NULL,
-			   "Bridge service was removed, but the executable could not be deleted.\n"
-			   "You can delete C:\\windows\\bridge.exe manually.",
-			   "Warning", MB_OK | MB_ICONWARNING);
-	ExitBridge(0);
+	LPSTR unixPath = wine_get_unix_file_name
+						 ? wine_get_unix_file_name(L"C:\\windows\\bridge.exe")
+						 : NULL;
+	char msg[1024];
+	snprintf(msg, sizeof(msg),
+			 "Bridge service was removed, but the executable could not be removed.\n"
+			 "Please manually delete: \"%s\"\n"
+			 "\nWhy it failed: %s",
+			 unixPath ? unixPath : "C:\\windows\\bridge.exe", GetErrorMessage());
+	if (unixPath)
+		HeapFree(GetProcessHeap(), 0, unixPath);
 
-	ExitBridge(0);
+	MessageBox(hwnd, msg, "Warning", MB_OK | MB_ICONWARNING);
 }
 
 void ShowLicenseDialog()
@@ -260,14 +324,14 @@ void ShowLicenseDialog()
 	HRSRC hRes = FindResource(hModule, MAKEINTRESOURCE(IDR_LICENSE_TXT), RT_RCDATA);
 	if (!hRes)
 	{
-		MessageBox(NULL, "Resource not found", "Error", MB_OK | MB_ICONERROR);
+		MessageBox(hwnd, "Resource not found", "Error", MB_OK | MB_ICONERROR);
 		return;
 	}
 
 	HGLOBAL hResData = LoadResource(NULL, hRes);
 	if (!hResData)
 	{
-		MessageBox(NULL, "Resource failed to load", "Error", MB_OK | MB_ICONERROR);
+		MessageBox(hwnd, "Resource failed to load", "Error", MB_OK | MB_ICONERROR);
 		return;
 	}
 
@@ -275,14 +339,14 @@ void ShowLicenseDialog()
 	void *pRes = LockResource(hResData);
 	if (!pRes)
 	{
-		MessageBox(NULL, "Resource failed to lock", "Error", MB_OK | MB_ICONERROR);
+		MessageBox(hwnd, "Resource failed to lock", "Error", MB_OK | MB_ICONERROR);
 		return;
 	}
 
 	char *licenseText = (char *)malloc(resSize + 1);
 	if (!licenseText)
 	{
-		MessageBox(NULL, "Memory allocation failed", "Error", MB_OK | MB_ICONERROR);
+		MessageBox(hwnd, "Memory allocation failed", "Error", MB_OK | MB_ICONERROR);
 		return;
 	}
 
@@ -300,14 +364,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 	{
 		switch (LOWORD(wParam))
 		{
-		case 1:
-			HandleStartButton(FALSE);
+		case IDC_START:
+			HandleStartButton();
+			RefreshUI(FALSE);
 			break;
-		case 2:
+		case IDC_INSTALL:
 			HandleInstallButton();
+			RefreshUI(TRUE);
 			break;
-		case 3:
+		case IDC_REMOVE:
 			HandleRemoveButton();
+			RefreshUI(TRUE);
 			break;
 		case IDM_VIEW_LOG:
 			ShellExecute(NULL, "open", "C:\\windows\\notepad.exe", "C:\\windows\\logs\\bridge.log", NULL, SW_SHOW);
@@ -329,7 +396,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 					 "Created by EnderIce2\n\n"
 					 "Licensed under the MIT License",
 					 VER_VERSION_STR, GIT_BRANCH, GIT_COMMIT);
-			MessageBox(NULL, msg, "About", MB_OK);
+			MessageBox(hwnd, msg, "About", MB_OK);
 			break;
 		}
 		default:
@@ -337,6 +404,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 		}
 		break;
 	}
+	case WM_TIMER:
+		if (wParam == IDT_REFRESH)
+			RefreshUI(FALSE);
+		break;
 	case WM_CLOSE:
 		DestroyWindow(hwnd);
 		break;
@@ -346,9 +417,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 		break;
 	case WM_CTLCOLORSTATIC:
 	{
+		/* return a real brush so the label erases its previous text */
 		HDC hdcStatic = (HDC)wParam;
 		SetBkMode(hdcStatic, TRANSPARENT);
-		return (INT_PTR)(HBRUSH)GetStockObject(NULL_BRUSH);
+		return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
 	}
 	default:
 		return DefWindowProc(hwnd, msg, wParam, lParam);
@@ -356,58 +428,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 	return 0;
 }
 
-VOID SetButtonStyles(INT *btnStartStyle, INT *btnRemoveStyle, INT *btnInstallStyle, BOOL *bIsUpdate)
+int WINAPI __WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
 {
-	*btnStartStyle = WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP;
-	*btnRemoveStyle = WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP;
-	*btnInstallStyle = WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP;
-	*bIsUpdate = FALSE;
-
-	int installed = CheckInstalledVersion();
-	SC_HANDLE hSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-	SC_HANDLE schService = OpenService(hSCManager, "rpc-bridge",
-									   SERVICE_START | SERVICE_QUERY_STATUS);
-	BOOL serviceExists = (schService != NULL);
-
-	if (installed == BRIDGE_INSTALLED_OLDER)
-	{
-		/* Update available — always allow */
-		*bIsUpdate = TRUE;
-	}
-	else if (installed == BRIDGE_INSTALLED || installed == BRIDGE_INSTALLED_NEWER)
-	{
-		if (serviceExists)
-			*btnInstallStyle |= WS_DISABLED;
-	}
-
-	if (serviceExists)
-	{
-		SERVICE_STATUS_PROCESS ssStatus;
-		DWORD dwBytesNeeded;
-		assert(QueryServiceStatusEx(schService, SC_STATUS_PROCESS_INFO,
-									(LPBYTE)&ssStatus,
-									sizeof(SERVICE_STATUS_PROCESS), &dwBytesNeeded));
-
-		if (ssStatus.dwCurrentState == SERVICE_RUNNING ||
-			ssStatus.dwCurrentState == SERVICE_START_PENDING)
-			*btnStartStyle |= WS_DISABLED;
-	}
-	else
-	{
-		*btnRemoveStyle |= WS_DISABLED; /* no service = nothing to remove */
-	}
-
-	if (schService != NULL)
-		CloseServiceHandle(schService);
-	CloseServiceHandle(hSCManager);
-}
-
-int WINAPI __WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
-					 LPSTR lpCmdLine, int nCmdShow)
-{
-	INT btnStartStyle, btnRemoveStyle, btnInstallStyle;
-	SetButtonStyles(&btnStartStyle, &btnRemoveStyle, &btnInstallStyle, &gIsUpdate);
-
 	const char szClassName[] = "BridgeWindowClass";
 
 	WNDCLASSEX wc;
@@ -438,26 +460,26 @@ int WINAPI __WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 	HICON hIcon = LoadIcon(hInstance, "IDI_ICON_128");
 	SendMessage(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIcon);
 
-	HWND hLbl4 = CreateWindowEx(WS_EX_TRANSPARENT,
+	HWND hLbl4 = CreateWindowEx(0,
 								"STATIC", "Do you want to start, install or remove the bridge?",
 								WS_CHILD | WS_VISIBLE | SS_CENTER,
 								0, 15, 400, 25,
-								hwnd, (HMENU)4, hInstance, NULL);
+								hwnd, (HMENU)IDC_LABEL, hInstance, NULL);
 
 	HWND hbtn1 = CreateWindow("BUTTON", "&Start",
-							  btnStartStyle,
+							  BTN_BASE,
 							  40, 60, 100, 30,
-							  hwnd, (HMENU)1, hInstance, NULL);
+							  hwnd, (HMENU)IDC_START, hInstance, NULL);
 
 	HWND hbtn2 = CreateWindow("BUTTON", "&Install",
-							  btnInstallStyle,
+							  BTN_BASE,
 							  150, 60, 100, 30,
-							  hwnd, (HMENU)2, hInstance, NULL);
+							  hwnd, (HMENU)IDC_INSTALL, hInstance, NULL);
 
 	HWND hbtn3 = CreateWindow("BUTTON", "&Remove",
-							  btnRemoveStyle,
+							  BTN_BASE,
 							  260, 60, 100, 30,
-							  hwnd, (HMENU)3, hInstance, NULL);
+							  hwnd, (HMENU)IDC_REMOVE, hInstance, NULL);
 
 	HMENU hMenu = LoadMenu(hInstance, MAKEINTRESOURCE(IDR_MAINMENU));
 	SetMenu(hwnd, hMenu);
@@ -476,8 +498,9 @@ int WINAPI __WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 	SendMessage(hbtn2, WM_SETFONT, hFont, TRUE);
 	SendMessage(hbtn3, WM_SETFONT, hFont, TRUE);
 
-	if (gIsUpdate)
-		SetWindowText(hbtn2, "&Update");
+	RefreshUI(TRUE); /* initial state: buttons, texts and label */
+
+	SetTimer(hwnd, IDT_REFRESH, 1000, NULL);
 
 	ShowWindow(hwnd, nCmdShow);
 	UpdateWindow(hwnd);
@@ -496,6 +519,7 @@ int WINAPI __WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
 void CreateGUI()
 {
-	ShowWindow(GetConsoleWindow(), SW_MINIMIZE);
+	if (GetConsoleWindow() != NULL)
+		ShowWindow(GetConsoleWindow(), SW_MINIMIZE);
 	ExitBridge(__WinMain(GetModuleHandle(NULL), NULL, GetCommandLine(), SW_SHOWNORMAL));
 }

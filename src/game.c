@@ -3,13 +3,10 @@
 #include <winbase.h>
 #include <winuser.h>
 #include <assert.h>
-#include <stdio.h>
 
-VOID ExitBridge(UINT uExitCode);
-void BridgeLog(char const *fmt, ...);
-LPTSTR GetErrorMessage();
+#include "bridge.h"
 
-BOOL IsChildProcess(DWORD parentID, DWORD childID)
+static BOOL IsChildProcess(DWORD parentID, DWORD childID)
 {
 	HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 	PROCESSENTRY32 pe32;
@@ -35,13 +32,6 @@ BOOL IsChildProcess(DWORD parentID, DWORD childID)
 	return FALSE;
 }
 
-BOOL FileExists(LPCTSTR szPath)
-{
-	DWORD dwAttrib = GetFileAttributes(szPath);
-	return (dwAttrib != INVALID_FILE_ATTRIBUTES &&
-			!(dwAttrib & FILE_ATTRIBUTE_DIRECTORY));
-}
-
 void LaunchGame(int argc, char **argv)
 {
 	char *gamePath = "";
@@ -55,7 +45,7 @@ void LaunchGame(int argc, char **argv)
 			DWORD dwBinaryType;
 			if (!GetBinaryType(argv[1], &dwBinaryType))
 			{
-				MessageBox(NULL, GetErrorMessage(),
+				MessageBox(hwnd, GetErrorMessage(),
 						   "GetBinaryType",
 						   MB_OK | MB_ICONSTOP);
 				ExitBridge(1);
@@ -67,7 +57,7 @@ void LaunchGame(int argc, char **argv)
 		}
 		else
 		{
-			MessageBox(NULL, "Invalid game path specified",
+			MessageBox(hwnd, "Invalid game path specified",
 					   NULL, MB_OK | MB_ICONSTOP);
 			BridgeLog("%s is not a valid file", argv[1]);
 			ExitBridge(1);
@@ -81,7 +71,7 @@ void LaunchGame(int argc, char **argv)
 	}
 	else
 	{
-		MessageBox(NULL, "No game path specified",
+		MessageBox(hwnd, "No game path specified",
 				   NULL, MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
@@ -106,7 +96,7 @@ void LaunchGame(int argc, char **argv)
 	if (!CreateProcess(gamePath, gameArgs, NULL, NULL, FALSE,
 					   0, NULL, NULL, &game_si, &game_pi))
 	{
-		MessageBox(NULL, GetErrorMessage(),
+		MessageBox(hwnd, GetErrorMessage(),
 				   "CreateProcess", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
@@ -139,7 +129,7 @@ void LaunchGame(int argc, char **argv)
 	}
 	else
 	{
-		MessageBox(NULL, GetErrorMessage(),
+		MessageBox(hwnd, GetErrorMessage(),
 				   "CreateToolhelp32Snapshot", MB_OK | MB_ICONSTOP);
 		ExitBridge(0);
 	}
