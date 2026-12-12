@@ -137,6 +137,7 @@ void DetectWine()
 }
 
 /**
+ * https://gitlab.winehq.org/wine/wine/-/merge_requests/2786 (abandoned)
  * https://gitlab.winehq.org/wine/wine/-/merge_requests/7650
  * After years, AF_UNIX is still implemented only on staging.
  * FIXME: When AF_UNIX is on stable branch, rewrite the code.
