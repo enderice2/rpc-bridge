@@ -85,7 +85,14 @@ void DetectWine()
 	const char *__sysname;
 	const char *__release;
 	wine_get_host_version(&__sysname, &__release);
-	if (strcmp(__sysname, "Linux") != 0 && strcmp(__sysname, "Darwin") != 0)
+
+	/* the BSDs use the same socket layout as Linux (XDG_RUNTIME_DIR / TMPDIR) */
+	IsLinux = strcmp(__sysname, "Linux") == 0 ||
+		strcmp(__sysname, "FreeBSD") == 0 ||
+		strcmp(__sysname, "NetBSD") == 0 ||
+		strcmp(__sysname, "OpenBSD") == 0;
+
+	if (!IsLinux && strcmp(__sysname, "Darwin") != 0)
 	{
 		print("Running on unsupported platform \"%s\" \"%s\"\n", __sysname, __release);
 		int result = MessageBox(NULL, "This program is designed for Linux and macOS only!\nDo you want to proceed?",
@@ -93,8 +100,6 @@ void DetectWine()
 		if (result == IDNO)
 			ExitBridge(1);
 	}
-
-	IsLinux = strcmp(__sysname, "Linux") == 0;
 }
 
 void HandleArguments(int argc, char *argv[])
