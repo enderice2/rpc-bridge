@@ -2,13 +2,13 @@ name: Deploy Documentation
 
 on:
   push:
-    branches: [ master ]
+    branches: [master]
     paths:
-      - '.github/workflows/docs.yml'
+      - ".github/workflows/docs.yml"
       - docs/**
       - mkdocs.yml
   pull_request:
-    branches: [ "master" ]
+    branches: ["master"]
     paths:
       - docs/**
       - mkdocs.yml
