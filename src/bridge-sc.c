@@ -488,8 +488,9 @@ void SC_CreateBridge()
 
 Reconnect:
 	print("SC Waiting for hPipe connection\n");
-	if (!ConnectNamedPipe(hPipe, NULL))
+	if (!ConnectNamedPipe(hPipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED)
 	{
+		/* The client may connect between pipe creation and ConnectNamedPipe; MSDN treats that as a successful connection. */
 		print("SC Failed to connect hPipe: %d\n", GetLastError());
 		if (!RunningAsService)
 			MessageBox(NULL, GetErrorMessage(), NULL, MB_OK | MB_ICONSTOP);

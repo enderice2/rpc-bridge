@@ -515,8 +515,9 @@ void CreateBridge()
 
 Reconnect:
 	print("Waiting for hPipe connection\n");
-	if (!ConnectNamedPipe(hPipe, NULL))
+	if (!ConnectNamedPipe(hPipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED)
 	{
+		/* The client may connect between pipe creation and ConnectNamedPipe; MSDN treats that as a successful connection. */
 		print("Failed to connect to hPipe: %d\n", GetLastError());
 		if (!RunningAsService)
 			MessageBox(NULL, GetErrorMessage(),
