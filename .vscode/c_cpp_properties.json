@@ -1,18 +1,18 @@
 {
-    "configurations": [
-        {
-            "name": "Windows",
-            "includePath": [
-                "${workspaceFolder}/**"
-            ],
-            "defines": [
-                "GIT_COMMIT",
-                "GIT_BRANCH"
-            ],
-            "cStandard": "c17",
-            "cppStandard": "gnu++17",
-            "intelliSenseMode": "windows-gcc-x64"
-        }
-    ],
-    "version": 4
+	"configurations": [
+		{
+			"name": "Windows",
+			"includePath": [
+				"${workspaceFolder}/src/**"
+			],
+			"defines": [
+				"GIT_COMMIT",
+				"GIT_BRANCH"
+			],
+			"cStandard": "c17",
+			"cppStandard": "gnu++17",
+			"intelliSenseMode": "windows-gcc-x64"
+		}
+	],
+	"version": 4
 }
