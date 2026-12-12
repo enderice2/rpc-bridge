@@ -460,7 +460,6 @@ void SC_CreateBridge()
 {
 	LPCTSTR lpszPipename = TEXT("\\\\.\\pipe\\discord-ipc-0");
 
-NewConnection:;
 	HANDLE hTest = CreateFile(lpszPipename, GENERIC_READ, 0,
 							  NULL, OPEN_EXISTING, 0, NULL);
 	if (hTest != INVALID_HANDLE_VALUE)
@@ -486,6 +485,8 @@ NewConnection:;
 	}
 
 	print("SC hPipe %s(%#x) created\n", lpszPipename, hPipe);
+
+Reconnect:
 	print("SC Waiting for hPipe connection\n");
 	if (!ConnectNamedPipe(hPipe, NULL))
 	{
@@ -529,11 +530,12 @@ NewConnection:;
 		sys_close(fd);
 		CloseHandle(hOut);
 		CloseHandle(hIn);
-		CloseHandle(hPipe);
+		/* reuse the same pipe instance so the pipe name never disappears,
+		 * closing it leaves a gap where the game fails to reconnect */
+		DisconnectNamedPipe(hPipe);
 		hIn = NULL;
 		hOut = NULL;
-		Sleep(1000);
-		goto NewConnection;
+		goto Reconnect;
 	}
 
 	WaitForSingleObject(hIn, INFINITE);
