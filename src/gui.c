@@ -14,7 +14,7 @@
 
 VOID ExitBridge(UINT uExitCode);
 LPTSTR GetErrorMessage();
-void print(char const *fmt, ...);
+void BridgeLog(char const *fmt, ...);
 void InstallService(int ServiceStartType, LPCSTR Path);
 void RemoveService();
 void CreateBridge();
@@ -80,8 +80,8 @@ BRIDGE_UPDATER CheckInstalledVersion()
 	GetModuleFileName(NULL, currentPath, MAX_PATH);
 	Version current = GetFileVersion(currentPath);
 
-	print("Installed version: %d.%d.%d.%d\n", installed.major, installed.minor, installed.patch, installed.build);
-	print("Current version:   %d.%d.%d.%d\n", current.major, current.minor, current.patch, current.build);
+	BridgeLog("Installed version: %d.%d.%d.%d", installed.major, installed.minor, installed.patch, installed.build);
+	BridgeLog("Current version:   %d.%d.%d.%d", current.major, current.minor, current.patch, current.build);
 
 	ULONGLONG inst = ((ULONGLONG)installed.major << 48) | ((ULONGLONG)installed.minor << 32) | ((ULONGLONG)installed.patch << 16) | (ULONGLONG)installed.build;
 	ULONGLONG curr = ((ULONGLONG)current.major << 48) | ((ULONGLONG)current.minor << 32) | ((ULONGLONG)current.patch << 16) | (ULONGLONG)current.build;
@@ -106,7 +106,7 @@ VOID HandleStartButton(BOOL Silent)
 		EnableWindow(item, FALSE);
 		RedrawWindow(item, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
 
-		print("Killing %#x, %#lx and waiting for %#lx\n", hIn, hOut, hBridge);
+		BridgeLog("Killing %#x, %#lx and waiting for %#lx", hIn, hOut, hBridge);
 		if (hIn != NULL)
 			TerminateThread(hIn, 0);
 		if (hOut != NULL)
@@ -121,7 +121,7 @@ VOID HandleStartButton(BOOL Silent)
 	SC_HANDLE hSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
 	if (hSCManager == NULL)
 	{
-		print("OpenSCManager failed: %s\n", GetErrorMessage());
+		BridgeLog("OpenSCManager failed: %s", GetErrorMessage());
 		return;
 	}
 
@@ -129,7 +129,7 @@ VOID HandleStartButton(BOOL Silent)
 									   SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG | SERVICE_START);
 	if (schService == NULL)
 	{
-		print("Service doesn't exist\n");
+		BridgeLog("Service doesn't exist");
 		CloseServiceHandle(hSCManager);
 
 		/* Service doesn't exist; running without any service */
@@ -154,7 +154,7 @@ VOID HandleStartButton(BOOL Silent)
 	LPQUERY_SERVICE_CONFIG lpqsc = (LPQUERY_SERVICE_CONFIG)LocalAlloc(LPTR, dwBytesNeeded);
 	if (lpqsc == NULL)
 	{
-		print("LocalAlloc failed: %s\n", GetErrorMessage());
+		BridgeLog("LocalAlloc failed: %s", GetErrorMessage());
 		CloseServiceHandle(schService);
 		CloseServiceHandle(hSCManager);
 		return;
@@ -162,7 +162,7 @@ VOID HandleStartButton(BOOL Silent)
 
 	if (!QueryServiceConfig(schService, lpqsc, dwBytesNeeded, &dwBytesNeeded))
 	{
-		print("QueryServiceConfig failed: %s\n", GetErrorMessage());
+		BridgeLog("QueryServiceConfig failed: %s", GetErrorMessage());
 		CloseServiceHandle(schService);
 		CloseServiceHandle(hSCManager);
 		return;
@@ -176,7 +176,7 @@ VOID HandleStartButton(BOOL Silent)
 			CloseServiceHandle(hSCManager);
 			return;
 		}
-		print("StartService failed: %s\n", GetErrorMessage());
+		BridgeLog("StartService failed: %s", GetErrorMessage());
 	}
 
 	LocalFree(lpqsc);
@@ -184,7 +184,7 @@ VOID HandleStartButton(BOOL Silent)
 	CloseServiceHandle(hSCManager);
 	if (Silent == FALSE)
 		MessageBox(NULL, "Bridge service started successfully", "Info", MB_OK);
-	print("Bridge service started successfully\n");
+	BridgeLog("Bridge service started successfully");
 }
 
 VOID HandleInstallButton()
@@ -198,7 +198,7 @@ VOID HandleInstallButton()
 
 		if (!CopyFile(currentPath, "C:\\windows\\bridge.exe", FALSE))
 		{
-			print("CopyFile failed: %s\n", GetErrorMessage());
+			BridgeLog("CopyFile failed: %s", GetErrorMessage());
 			MessageBox(NULL, "Failed to copy bridge executable", "Error", MB_OK | MB_ICONSTOP);
 			return;
 		}
@@ -210,7 +210,7 @@ VOID HandleInstallButton()
 	{
 		if (!CopyFile(currentPath, "C:\\windows\\bridge.exe", FALSE))
 		{
-			print("CopyFile failed: %s\n", GetErrorMessage());
+			BridgeLog("CopyFile failed: %s", GetErrorMessage());
 			MessageBox(NULL, "Failed to copy bridge executable", "Error", MB_OK | MB_ICONSTOP);
 			return;
 		}
@@ -233,7 +233,7 @@ VOID HandleRemoveButton()
 	}
 
 	DWORD err = GetLastError();
-	print("DeleteFile failed (%d), trying delayed delete\n", err);
+	BridgeLog("DeleteFile failed (%d), trying delayed delete", err);
 
 	if (MoveFileEx("C:\\windows\\bridge.exe", NULL, MOVEFILE_DELAY_UNTIL_REBOOT))
 	{
@@ -244,7 +244,7 @@ VOID HandleRemoveButton()
 		ExitBridge(0);
 	}
 
-	print("MoveFileEx failed: %s\n", GetErrorMessage());
+	BridgeLog("MoveFileEx failed: %s", GetErrorMessage());
 	MessageBox(NULL,
 			   "Bridge service was removed, but the executable could not be deleted.\n"
 			   "You can delete C:\\windows\\bridge.exe manually.",

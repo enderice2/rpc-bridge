@@ -37,8 +37,8 @@ typedef struct
 } BRIDGE_THREAD;
 
 VOID ExitBridge(UINT uExitCode);
-void print_raw(char const *fmt, ...);
-void print(char const *fmt, ...);
+void BridgeLogRaw(char const *fmt, ...);
+void BridgeLog(char const *fmt, ...);
 LPTSTR GetErrorMessage();
 extern BOOL RunningAsService;
 BOOL RetryNewConnection;
@@ -55,14 +55,14 @@ char *getenv_custom(const char *name)
 	DWORD ret = GetEnvironmentVariable("BRIDGE_RPC_PATH", lpBuffer, sizeof(lpBuffer));
 	if (ret != 0)
 	{
-		print("Custom path: %s\n", lpBuffer);
+		BridgeLog("Custom path: %s", lpBuffer);
 		return lpBuffer;
 	}
 
 	char *value = getenv(name);
 	if (value != NULL)
 	{
-		print("getenv(\"%s\") -> \"%s\"\n", name, value);
+		BridgeLog("getenv(\"%s\") -> \"%s\"", name, value);
 		return value;
 	}
 
@@ -87,7 +87,7 @@ char *getenv_custom(const char *name)
 			{
 				if (strncmp(entry, name, nameLen) == 0 && entry[nameLen] == '=')
 				{
-					print("/proc/self/environ \"%s\" -> \"%s\"\n",
+					BridgeLog("/proc/self/environ \"%s\" -> \"%s\"",
 						  name, entry + nameLen + 1);
 					return entry + nameLen + 1;
 				}
@@ -96,29 +96,29 @@ char *getenv_custom(const char *name)
 		}
 		else
 		{
-			print("Failed to open /proc/self/environ\n");
+			BridgeLog("Failed to open /proc/self/environ");
 			return NULL;
 		}
 
-		print("getenv_custom(\"%s\") failed\n", name);
+		BridgeLog("getenv_custom(\"%s\") failed", name);
 	}
 
 	/* Use GetEnvironmentVariable as a last resort */
 	ret = GetEnvironmentVariable(name, lpBuffer, sizeof(lpBuffer));
 	if (ret != 0)
 	{
-		print("GetEnvironmentVariable(\"%s\", ...) -> \"%s\"\n", name, lpBuffer);
+		BridgeLog("GetEnvironmentVariable(\"%s\", ...) -> \"%s\"", name, lpBuffer);
 		return lpBuffer;
 	}
-	print("GetEnvironmentVariable(\"%s\", ...) failed: %d\n", name, GetLastError());
+	BridgeLog("GetEnvironmentVariable(\"%s\", ...) failed: %d", name, GetLastError());
 
 	/* if the name is "XDG_RUNTIME_DIR", return "/run/user/1000", not ideal but it should work */
 	if (IsLinux)
 	{
 		if (strcmp(name, "XDG_RUNTIME_DIR") == 0)
 		{
-			print("warning: getenv(\"XDG_RUNTIME_DIR\") failed, falling back to hardcoded path\n");
-			print("getenv_custom(\"%s\")! -> \"/run/user/1000\"\n", name);
+			BridgeLog("warning: getenv(\"XDG_RUNTIME_DIR\") failed, falling back to hardcoded path");
+			BridgeLog("getenv_custom(\"%s\")! -> \"/run/user/1000\"", name);
 			return "/run/user/1000";
 		}
 	}
@@ -136,12 +136,12 @@ const char *FindIPC()
 		return runtime;
 
 	runtime = "/tmp/rpc-bridge/tmpdir";
-	print("IPC directory not set, fallback to /tmp/rpc-bridge/tmpdir\n");
+	BridgeLog("IPC directory not set, fallback to /tmp/rpc-bridge/tmpdir");
 
 	DWORD dwAttrib = GetFileAttributes(runtime);
 	if (dwAttrib == INVALID_FILE_ATTRIBUTES || !(dwAttrib & FILE_ATTRIBUTE_DIRECTORY))
 	{
-		print("IPC directory does not exist: %s. Check the github guide on how to install the launchd service.\n", runtime);
+		BridgeLog("IPC directory does not exist: %s. Check the github guide on how to install the launchd service.", runtime);
 
 		int result = MessageBox(NULL, "IPC directory does not exist\nDo you want to open the installation guide?",
 								"Directory not found",
@@ -156,13 +156,13 @@ const char *FindIPC()
 
 SOCKET ConnectToSocket()
 {
-	print("Connecting to socket\n");
+	BridgeLog("Connecting to socket");
 	const char *runtime = FindIPC();
-	print("IPC directory: %s\n", runtime);
+	BridgeLog("IPC directory: %s", runtime);
 
 	if (runtime == NULL)
 	{
-		print("Failed to find IPC directory\n");
+		BridgeLog("Failed to find IPC directory");
 		if (!RunningAsService)
 		{
 			MessageBox(NULL, "Failed to find IPC directory.",
@@ -177,7 +177,7 @@ SOCKET ConnectToSocket()
 	int iResult = WSAStartup(MAKEWORD(2, 2), &wsaData);
 	if (iResult != 0)
 	{
-		print("WSAStartup failed: %d\n", iResult);
+		BridgeLog("WSAStartup failed: %d", iResult);
 		ExitBridge(1);
 	}
 
@@ -197,14 +197,14 @@ SOCKET ConnectToSocket()
 		for (int j = 0; j < 10; j++)
 		{
 			snprintf(unixPath, sizeof(unixPath), discordUnixSockets[i], runtime, j);
-			print("Probing %s\n", unixPath);
+			BridgeLog("Probing %s", unixPath);
 
 			SOCKET s = socket(AF_UNIX, SOCK_STREAM, 0);
 			if (s == INVALID_SOCKET)
 			{
 				if (WSAGetLastError() == WSAEAFNOSUPPORT)
 				{
-					print("AF_UNIX sockets not supported on this version of Wine/Proton!\nv1.4.0.1 is the version that works for you: https://github.com/enderice2/rpc-bridge/releases/tag/v1.4.0.1\n");
+					BridgeLog("AF_UNIX sockets not supported on this version of Wine/Proton!\nv1.4.0.1 is the version that works for you: https://github.com/enderice2/rpc-bridge/releases/tag/v1.4.0.1");
 					int result = MessageBox(NULL, "AF_UNIX sockets not supported on this version of Wine/Proton!\nUse an older version of bridge (v1.4.0.1) or install a newer version of Wine/Proton.\n\nDo you want to open the download page for v1.4.0.1?",
 											NULL, MB_YESNO | MB_ICONQUESTION);
 					if (result == IDYES)
@@ -213,7 +213,7 @@ SOCKET ConnectToSocket()
 					return INVALID_SOCKET;
 				}
 
-				print("socket() failed: %d\n", WSAGetLastError());
+				BridgeLog("socket() failed: %d", WSAGetLastError());
 				WSACleanup();
 				ExitBridge(1);
 			}
@@ -225,11 +225,11 @@ SOCKET ConnectToSocket()
 
 			if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) == 0)
 			{
-				print("Connected to %s\n", unixPath);
+				BridgeLog("Connected to %s", unixPath);
 				return s;
 			}
 
-			print("    error: %d\n", WSAGetLastError());
+			BridgeLog("    error: %d", WSAGetLastError());
 			closesocket(s);
 		}
 	}
@@ -243,7 +243,7 @@ SOCKET ConnectToSocket()
 void PipeBufferInThread(LPVOID lpParam)
 {
 	BRIDGE_THREAD *bt = (BRIDGE_THREAD *)lpParam;
-	print("IN thread started hSocket:%#x hPipe:%#x\n", bt->hSocket, bt->hPipe);
+	BridgeLog("IN thread started hSocket:%#x hPipe:%#x", bt->hSocket, bt->hPipe);
 	int EOFCount = 0;
 
 	while (TRUE)
@@ -257,10 +257,10 @@ void PipeBufferInThread(LPVOID lpParam)
 			if (err == WSAECONNRESET || err == WSAECONNABORTED || err == WSAESHUTDOWN)
 			{
 				RetryNewConnection = TRUE;
-				print("IN socket disconnected: %d\n", err);
+				BridgeLog("IN socket disconnected: %d", err);
 				break;
 			}
-			print("Failed to read from hSocket: %d\n", err);
+			BridgeLog("Failed to read from hSocket: %d", err);
 			Sleep(1000);
 			continue;
 		}
@@ -268,12 +268,12 @@ void PipeBufferInThread(LPVOID lpParam)
 
 		if (unlikely(dwRead == 0))
 		{
-			print("EOF\n");
+			BridgeLog("EOF");
 			Sleep(1000);
 
 			if (EOFCount > 4)
 			{
-				print("EOF count exceeded\n");
+				BridgeLog("EOF count exceeded");
 				RetryNewConnection = TRUE;
 				TerminateThread(hOut, 0);
 				break;
@@ -283,10 +283,10 @@ void PipeBufferInThread(LPVOID lpParam)
 		}
 		EOFCount = 0;
 
-		print("Reading %d bytes from hSocket: \"", dwRead);
+		BridgeLog("Reading %d bytes from hSocket: \"", dwRead);
 		for (int i = 0; i < dwRead; i++)
-			print_raw("%c", buffer[i]);
-		print_raw("\"\n");
+			BridgeLogRaw("%c", buffer[i]);
+		BridgeLogRaw("\"\n");
 
 		DWORD dwWritten;
 		WINBOOL bResult = WriteFile(bt->hPipe, buffer, dwRead, &dwWritten, NULL);
@@ -295,18 +295,18 @@ void PipeBufferInThread(LPVOID lpParam)
 			if (GetLastError() == ERROR_BROKEN_PIPE)
 			{
 				RetryNewConnection = TRUE;
-				print("IN Broken pipe\n");
+				BridgeLog("IN Broken pipe");
 				break;
 			}
 
-			print("Failed to write to hPipe: %d\n", GetLastError());
+			BridgeLog("Failed to write to hPipe: %d", GetLastError());
 			Sleep(1000);
 			continue;
 		}
 
 		if (unlikely(dwWritten == 0))
 		{
-			print("Failed to write to hPipe: %d\n", GetLastError());
+			BridgeLog("Failed to write to hPipe: %d", GetLastError());
 			Sleep(1000);
 			continue;
 		}
@@ -321,19 +321,19 @@ void PipeBufferInThread(LPVOID lpParam)
 				if (GetLastError() == ERROR_BROKEN_PIPE)
 				{
 					RetryNewConnection = TRUE;
-					print("IN Broken pipe\n");
+					BridgeLog("IN Broken pipe");
 					broken = TRUE;
 					break;
 				}
 
-				print("Failed to write to hPipe: %d\n", GetLastError());
+				BridgeLog("Failed to write to hPipe: %d", GetLastError());
 				Sleep(1000);
 				continue;
 			}
 
 			if (unlikely(dwWritten == 0))
 			{
-				print("Failed to write to hPipe: %d\n", GetLastError());
+				BridgeLog("Failed to write to hPipe: %d", GetLastError());
 				Sleep(1000);
 				continue;
 			}
@@ -347,7 +347,7 @@ void PipeBufferInThread(LPVOID lpParam)
 void PipeBufferOutThread(LPVOID lpParam)
 {
 	BRIDGE_THREAD *bt = (BRIDGE_THREAD *)lpParam;
-	print("OUT thread started using hSocket:%#x hPipe:%#x\n", bt->hSocket, bt->hPipe);
+	BridgeLog("OUT thread started using hSocket:%#x hPipe:%#x", bt->hSocket, bt->hPipe);
 
 	while (TRUE)
 	{
@@ -359,19 +359,19 @@ void PipeBufferOutThread(LPVOID lpParam)
 			if (GetLastError() == ERROR_BROKEN_PIPE)
 			{
 				RetryNewConnection = TRUE;
-				print("OUT Broken pipe\n");
+				BridgeLog("OUT Broken pipe");
 				break;
 			}
 
-			print("Failed to read from hPipe: %d\n", GetLastError());
+			BridgeLog("Failed to read from hPipe: %d", GetLastError());
 			Sleep(1000);
 			continue;
 		}
 
-		print("Writing %d bytes to hSocket: \"", dwRead);
+		BridgeLog("Writing %d bytes to hSocket: \"", dwRead);
 		for (int i = 0; i < dwRead; i++)
-			print_raw("%c", buffer[i]);
-		print_raw("\"\n");
+			BridgeLogRaw("%c", buffer[i]);
+		BridgeLogRaw("\"\n");
 
 		int sendRet = send((SOCKET)bt->hSocket, buffer, dwRead, 0);
 		if (unlikely(sendRet == SOCKET_ERROR))
@@ -380,10 +380,10 @@ void PipeBufferOutThread(LPVOID lpParam)
 			if (err == WSAECONNRESET || err == WSAECONNABORTED || err == WSAESHUTDOWN)
 			{
 				RetryNewConnection = TRUE;
-				print("OUT socket disconnected: %d\n", err);
+				BridgeLog("OUT socket disconnected: %d", err);
 				break;
 			}
-			print("Failed to write to hSocket: %d\n", err);
+			BridgeLog("Failed to write to hSocket: %d", err);
 			Sleep(1000);
 			continue;
 		}
@@ -402,14 +402,14 @@ void PipeBufferOutThread(LPVOID lpParam)
 					broken = TRUE;
 					break;
 				}
-				print("Failed to write to hSocket: %d\n", err);
+				BridgeLog("Failed to write to hSocket: %d", err);
 				Sleep(1000);
 				continue;
 			}
 
 			if (unlikely(w == 0))
 			{
-				print("Failed to write to hSocket: %d\n", GetLastError());
+				BridgeLog("Failed to write to hSocket: %d", GetLastError());
 				Sleep(1000);
 				continue;
 			}
@@ -423,7 +423,7 @@ void PipeBufferOutThread(LPVOID lpParam)
 void CreateBridge()
 {
 	{
-		print("Checking if AF_UNIX sockets are supported\n");
+		BridgeLog("Checking if AF_UNIX sockets are supported");
 		WSADATA wsa;
 		WSAStartup(MAKEWORD(2, 2), &wsa);
 		SOCKET probe = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -439,32 +439,32 @@ void CreateBridge()
 			int major = 0, minor = 0;
 			sscanf(version, "%d.%d", &major, &minor);
 			BOOL syscallsTrapped = major > 11 || (major == 11 && minor >= 5);
-			print("Wine %s (%s)\n", version, build_id);
+			BridgeLog("Wine %s (%s)", version, build_id);
 			if (syscallsTrapped && strstr(build_id, "Staging") == NULL)
 			{
-				print("Wine 11.5 and newer need AF_UNIX sockets, which only Wine Staging implements.\n");
-				print("Please install \"winehq-staging\" package: https://wiki.winehq.org/Wine-Staging\n");
+				BridgeLog("Wine 11.5 and newer need AF_UNIX sockets, which only Wine Staging implements.");
+				BridgeLog("Please install \"winehq-staging\" package: https://wiki.winehq.org/Wine-Staging");
 				if (!RunningAsService)
 					MessageBox(NULL, "Wine 11.5 and newer need AF_UNIX sockets, which only Wine Staging implements.\nPlease use the Staging branch.",
 							   "Error", MB_OK | MB_ICONSTOP);
 				ExitBridge(1);
 			}
 
-			print("AF_UNIX not supported, using syscall fallback\n");
+			BridgeLog("AF_UNIX not supported, using syscall fallback");
 			WSACleanup();
 
-			print("Using syscall fallback\n");
+			BridgeLog("Using syscall fallback");
 			SC_CreateBridge();
 			return;
 		}
 		else if (probe != INVALID_SOCKET)
 		{
-			print("AF_UNIX sockets supported, using normal socket code\n");
+			BridgeLog("AF_UNIX sockets supported, using normal socket code");
 			closesocket(probe);
 		}
 		else
 		{
-			print("socket() failed: %d\n", WSAGetLastError());
+			BridgeLog("socket() failed: %d", WSAGetLastError());
 			WSACleanup();
 			if (!RunningAsService)
 			{
@@ -483,7 +483,7 @@ void CreateBridge()
 	if (hTest != INVALID_HANDLE_VALUE)
 	{
 		CloseHandle(hTest);
-		print("hPipe already exists: %s\n", GetErrorMessage());
+		BridgeLog("hPipe already exists: %s", GetErrorMessage());
 		if (!RunningAsService)
 		{
 			MessageBox(NULL, GetErrorMessage(),
@@ -501,7 +501,7 @@ void CreateBridge()
 
 	if (hPipe == INVALID_HANDLE_VALUE)
 	{
-		print("Failed to create hPipe: %d\n", GetLastError());
+		BridgeLog("Failed to create hPipe: %d", GetLastError());
 		if (!RunningAsService)
 		{
 			MessageBox(NULL, GetErrorMessage(),
@@ -511,25 +511,25 @@ void CreateBridge()
 		ExitBridge(1);
 	}
 
-	print("hPipe %s(%#x) created\n", lpszPipename, hPipe);
+	BridgeLog("hPipe %s(%#x) created", lpszPipename, hPipe);
 
 Reconnect:
-	print("Waiting for hPipe connection\n");
+	BridgeLog("Waiting for hPipe connection");
 	if (!ConnectNamedPipe(hPipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED)
 	{
 		/* The client may connect between pipe creation and ConnectNamedPipe; MSDN treats that as a successful connection. */
-		print("Failed to connect to hPipe: %d\n", GetLastError());
+		BridgeLog("Failed to connect to hPipe: %d", GetLastError());
 		if (!RunningAsService)
 			MessageBox(NULL, GetErrorMessage(),
 					   NULL, MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
-	print("hPipe connected\n");
+	BridgeLog("hPipe connected");
 
 	SOCKET hSocket = ConnectToSocket();
 	if (hSocket == INVALID_SOCKET)
 	{
-		print("Failed to connect to socket\n");
+		BridgeLog("Failed to connect to socket");
 		if (!RunningAsService)
 		{
 			MessageBox(NULL, "Failed to connect to socket",
@@ -538,33 +538,33 @@ Reconnect:
 		ExitBridge(1);
 	}
 
-	print("Connected to Discord\n");
+	BridgeLog("Connected to Discord");
 
 	BRIDGE_THREAD bt = {hSocket, hPipe};
 
 	hIn = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)PipeBufferInThread, &bt, 0, NULL);
-	print("Created IN thread %#lx\n", hIn);
+	BridgeLog("Created IN thread %#lx", hIn);
 
 	hOut = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)PipeBufferOutThread, &bt, 0, NULL);
-	print("Created OUT thread %#lx\n", hOut);
+	BridgeLog("Created OUT thread %#lx", hOut);
 
 	if (hIn == NULL || hOut == NULL)
 	{
-		print("Failed to create threads: %s\n", GetErrorMessage());
+		BridgeLog("Failed to create threads: %s", GetErrorMessage());
 		if (!RunningAsService)
 			MessageBox(NULL, GetErrorMessage(),
 					   "Failed to create threads", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
 
-	print("Waiting for threads to exit\n");
+	BridgeLog("Waiting for threads to exit");
 	WaitForSingleObject(hOut, INFINITE);
-	print("OUT thread exited\n");
+	BridgeLog("OUT thread exited");
 
 	if (RetryNewConnection)
 	{
 		RetryNewConnection = FALSE;
-		print("Retrying connection\n");
+		BridgeLog("Retrying connection");
 
 		TerminateThread(hIn, 0);
 		TerminateThread(hOut, 0);
@@ -580,7 +580,7 @@ Reconnect:
 	}
 
 	WaitForSingleObject(hIn, INFINITE);
-	print("IN thread exited\n");
+	BridgeLog("IN thread exited");
 	closesocket((SOCKET)hSocket);
 	CloseHandle(hPipe);
 	WSACleanup();

@@ -6,7 +6,7 @@ SERVICE_STATUS g_ServiceStatus;
 SERVICE_STATUS_HANDLE g_StatusHandle = NULL;
 
 VOID ExitBridge(UINT uExitCode);
-void print(char const *fmt, ...);
+void BridgeLog(char const *fmt, ...);
 void CreateBridge();
 LPTSTR GetErrorMessage();
 extern BOOL IsLinux;
@@ -21,7 +21,7 @@ void WINAPI ServiceCtrlHandler(DWORD CtrlCode)
 		g_ServiceStatus.dwCurrentState = SERVICE_STOP_PENDING;
 		SetServiceStatus(g_StatusHandle, &g_ServiceStatus);
 
-		print("Stopping service\n");
+		BridgeLog("Stopping service");
 
 		/* ... */
 
@@ -31,26 +31,26 @@ void WINAPI ServiceCtrlHandler(DWORD CtrlCode)
 	}
 	default:
 	{
-		print("Unrecognized service control code %d\n", CtrlCode);
+		BridgeLog("Unrecognized service control code %d", CtrlCode);
 	}
 	}
 }
 
 DWORD WINAPI ServiceWorkerThread(LPVOID lpParam)
 {
-	print("Service started\n");
+	BridgeLog("Service started");
 	CreateBridge();
 	return ERROR_SUCCESS;
 }
 
 void ServiceMain(DWORD argc, LPTSTR *argv)
 {
-	print("Starting service\n");
+	BridgeLog("Starting service");
 	g_StatusHandle = RegisterServiceCtrlHandler("rpc-bridge",
 												ServiceCtrlHandler);
 	if (g_StatusHandle == NULL)
 	{
-		print("Failed to register service control handler\n");
+		BridgeLog("Failed to register service control handler");
 		return;
 	}
 
@@ -81,13 +81,13 @@ void ServiceMain(DWORD argc, LPTSTR *argv)
 	g_ServiceStatus.dwCheckPoint = 3;
 	SetServiceStatus(g_StatusHandle, &g_ServiceStatus);
 
-	print("Service stopped.\n");
+	BridgeLog("Service stopped.");
 	return;
 }
 
 void InstallService(int ServiceStartType, LPCSTR Path)
 {
-	print("Registering service\n");
+	BridgeLog("Registering service");
 
 	// if (IsLinux == FALSE)
 	// {
@@ -100,7 +100,7 @@ void InstallService(int ServiceStartType, LPCSTR Path)
 	SC_HANDLE schSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_CREATE_SERVICE);
 	if (schSCManager == NULL)
 	{
-		print("Failed to open service manager\n");
+		BridgeLog("Failed to open service manager");
 		MessageBox(NULL, GetErrorMessage(),
 				   "OpenSCManager",
 				   MB_OK | MB_ICONSTOP);
@@ -116,21 +116,21 @@ void InstallService(int ServiceStartType, LPCSTR Path)
 
 	if (schService == NULL)
 	{
-		print("Failed to create service\n");
+		BridgeLog("Failed to create service");
 		MessageBox(NULL, GetErrorMessage(),
 				   "CreateService",
 				   MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
 
-	print("Service installed successfully\n");
+	BridgeLog("Service installed successfully");
 	CloseServiceHandle(schService);
 	CloseServiceHandle(schSCManager);
 }
 
 void RemoveService()
 {
-	print("Unregistering from startup\n");
+	BridgeLog("Unregistering from startup");
 
 	SC_HANDLE schSCManager, schService;
 	SERVICE_STATUS ssSvcStatus;
@@ -157,14 +157,14 @@ void RemoveService()
 
 	if (ControlService(schService, SERVICE_CONTROL_STOP, &ssSvcStatus))
 	{
-		print("Stopping service\n");
+		BridgeLog("Stopping service");
 		Sleep(1000);
 
 		while (QueryServiceStatus(schService, &ssSvcStatus))
 		{
 			if (ssSvcStatus.dwCurrentState == SERVICE_STOP_PENDING)
 			{
-				print("Waiting for service to stop\n");
+				BridgeLog("Waiting for service to stop");
 				Sleep(1000);
 			}
 			else
@@ -172,9 +172,9 @@ void RemoveService()
 		}
 
 		if (ssSvcStatus.dwCurrentState == SERVICE_STOPPED)
-			print("Service stopped\n");
+			BridgeLog("Service stopped");
 		else
-			print("Service failed to stop\n");
+			BridgeLog("Service failed to stop");
 	}
 
 	if (!DeleteService(schService))
@@ -185,7 +185,7 @@ void RemoveService()
 		ExitBridge(1);
 	}
 
-	print("Service removed successfully\n");
+	BridgeLog("Service removed successfully");
 	CloseServiceHandle(schService);
 	CloseServiceHandle(schSCManager);
 }

@@ -33,7 +33,7 @@ void mutex_unlock()
 		ReleaseMutex(g_logMutex);
 }
 
-void print_raw(char const *fmt, ...)
+void BridgeLogRaw(char const *fmt, ...)
 {
 	mutex_lock();
 
@@ -55,16 +55,31 @@ void print_raw(char const *fmt, ...)
 	mutex_unlock();
 }
 
-void print(char const *fmt, ...)
+static ULONGLONG GetElapsedMilliseconds(void)
 {
-	SYSTEMTIME st;
-	GetLocalTime(&st);
+	static ULONGLONG startTick;
+	static BOOL initialized;
+
+	ULONGLONG now = GetTickCount64();
+	if (!initialized)
+	{
+		startTick = now;
+		initialized = TRUE;
+	}
+	return now - startTick;
+}
+
+void BridgeLog(char const *fmt, ...)
+{
+	ULONGLONG elapsed = GetElapsedMilliseconds();
+
+	char prefix[48];
+	snprintf(prefix, sizeof(prefix), "[%lu-%lu.%03lu] ",
+			 (unsigned long)GetCurrentProcessId(),
+			 (unsigned long)(elapsed / 1000),
+			 (unsigned long)(elapsed % 1000));
 
 	mutex_lock();
-
-	char prefix[32];
-	snprintf(prefix, sizeof(prefix), "[%02d:%02d:%02d-%d] ",
-			 st.wHour, st.wMinute, st.wSecond, GetCurrentProcessId());
 
 	va_list args;
 
@@ -73,6 +88,7 @@ void print(char const *fmt, ...)
 	printf("%s", prefix);
 	vprintf(fmt, args);
 	va_end(args);
+	putchar('\n');
 
 	if (g_logFile)
 	{
@@ -80,6 +96,7 @@ void print(char const *fmt, ...)
 		fprintf(g_logFile, "%s", prefix);
 		vfprintf(g_logFile, fmt, args);
 		va_end(args);
+		fputc('\n', g_logFile);
 		fflush(g_logFile); /* flush immediately so log is readable while running */
 	}
 
@@ -122,14 +139,14 @@ void LogInit()
 		ExitBridge(1);
 	}
 
-	print("------ rpc-bridge started [%d] ------\n", RunningAsService);
+	BridgeLog("------ rpc-bridge started ------");
 }
 
 void LogClose()
 {
 	if (g_logFile)
 	{
-		print("------ rpc-bridge stopped [%d] ------\n", RunningAsService);
+		BridgeLog("------ rpc-bridge stopped ------");
 		fclose(g_logFile);
 		g_logFile = NULL;
 	}

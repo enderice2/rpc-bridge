@@ -13,7 +13,8 @@ static void(CDECL *wine_get_host_version)(const char **sysname, const char **rel
 
 void LogInit();
 void LogClose();
-void print(char const *fmt, ...);
+void BridgeLog(char const *fmt, ...);
+void BridgeLogRaw(char const *fmt, ...);
 void CreateGUI();
 void CreateBridge();
 void LaunchGame(int argc, char **argv);
@@ -64,13 +65,13 @@ void DetectWine()
 	HMODULE hNTdll = GetModuleHandle("ntdll.dll");
 	if (!hNTdll)
 	{
-		print("Failed to load ntdll.dll: %s\n", GetErrorMessage());
+		BridgeLog("Failed to load ntdll.dll: %s", GetErrorMessage());
 		ExitBridge(1);
 	}
 
 	if (!GetProcAddress(hNTdll, "wine_get_version"))
 	{
-		print("This program is only intended to run under Wine.\n");
+		BridgeLog("This program is only intended to run under Wine.");
 		MessageBox(NULL, "This program is only intended to run under Wine.",
 				   "Error", MB_OK | MB_ICONINFORMATION);
 		ExitBridge(1);
@@ -88,13 +89,13 @@ void DetectWine()
 
 	/* the BSDs use the same socket layout as Linux (XDG_RUNTIME_DIR / TMPDIR) */
 	IsLinux = strcmp(__sysname, "Linux") == 0 ||
-		strcmp(__sysname, "FreeBSD") == 0 ||
-		strcmp(__sysname, "NetBSD") == 0 ||
-		strcmp(__sysname, "OpenBSD") == 0;
+			  strcmp(__sysname, "FreeBSD") == 0 ||
+			  strcmp(__sysname, "NetBSD") == 0 ||
+			  strcmp(__sysname, "OpenBSD") == 0;
 
 	if (!IsLinux && strcmp(__sysname, "Darwin") != 0)
 	{
-		print("Running on unsupported platform \"%s\" \"%s\"\n", __sysname, __release);
+		BridgeLog("Running on unsupported platform \"%s\" \"%s\"", __sysname, __release);
 		int result = MessageBox(NULL, "This program is designed for Linux and macOS only!\nDo you want to proceed?",
 								NULL, MB_YESNO | MB_ICONQUESTION);
 		if (result == IDNO)
@@ -110,17 +111,17 @@ void HandleArguments(int argc, char *argv[])
 	if (strcmp(argv[1], "--service") == 0)
 	{
 		RunningAsService = TRUE;
-		print("Running as service\n");
+		BridgeLog("Running as service");
 
 		SERVICE_TABLE_ENTRY ServiceTable[] =
 			{
 				{"rpc-bridge", (LPSERVICE_MAIN_FUNCTION)ServiceMain},
 				{NULL, NULL},
-			};
+		};
 
 		if (StartServiceCtrlDispatcher(ServiceTable) == FALSE)
 		{
-			print("Service failed to start\n");
+			BridgeLog("Service failed to start");
 			ExitBridge(1);
 		}
 	}
@@ -130,7 +131,7 @@ void HandleArguments(int argc, char *argv[])
 			it automatically closes the bridge and Steam
 			will not say that the game is still running. */
 
-		print("Running as Steam\n");
+		BridgeLog("Running as Steam");
 		if (IsLinux == FALSE)
 			CreateBridge();
 
@@ -143,7 +144,7 @@ void HandleArguments(int argc, char *argv[])
 		SC_HANDLE hSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
 		if (hSCManager == NULL)
 		{
-			print("(Steam) OpenSCManager: %s\n", GetErrorMessage());
+			BridgeLog("(Steam) OpenSCManager: %s", GetErrorMessage());
 			ExitBridge(1);
 		}
 
@@ -153,11 +154,11 @@ void HandleArguments(int argc, char *argv[])
 		{
 			if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST)
 			{
-				print("(Steam) OpenService: %s\n", GetErrorMessage());
+				BridgeLog("(Steam) OpenService: %s", GetErrorMessage());
 				ExitBridge(1);
 			}
 
-			print("(Steam) Service does not exist, registering...\n");
+			BridgeLog("(Steam) Service does not exist, registering...");
 
 			WCHAR *(CDECL * wine_get_dos_file_name)(LPCSTR str) =
 				(void *)GetProcAddress(GetModuleHandleA("KERNEL32"),
@@ -166,7 +167,7 @@ void HandleArguments(int argc, char *argv[])
 			char *unixPath = getenv_custom("BRIDGE_PATH");
 			if (unixPath == NULL)
 			{
-				print("(Steam) BRIDGE_PATH not set\n");
+				BridgeLog("(Steam) BRIDGE_PATH not set");
 				ExitBridge(1);
 			}
 			WCHAR *dosPath = wine_get_dos_file_name(unixPath);
@@ -174,18 +175,18 @@ void HandleArguments(int argc, char *argv[])
 			WideCharToMultiByte(CP_ACP, 0, dosPath, -1, asciiPath, MAX_PATH, NULL, NULL);
 
 			strcat_s(asciiPath, MAX_PATH, " --service");
-			print("(Steam) Binary path: %s\n", asciiPath);
+			BridgeLog("(Steam) Binary path: %s", asciiPath);
 
 			InstallService(SERVICE_DEMAND_START, asciiPath);
 			HeapFree(GetProcessHeap(), 0, asciiPath);
 
 			/* Create handle for StartService below */
-			print("(Steam) Service registered, opening handle...\n");
+			BridgeLog("(Steam) Service registered, opening handle...");
 			/* FIXME: For some reason here it freezes??? */
 			schService = OpenService(hSCManager, "rpc-bridge", SERVICE_START);
 			if (schService == NULL)
 			{
-				print("(Steam) Cannot open service after creation: %s\n", GetErrorMessage());
+				BridgeLog("(Steam) Cannot open service after creation: %s", GetErrorMessage());
 				ExitBridge(1);
 			}
 		}
@@ -196,13 +197,13 @@ void HandleArguments(int argc, char *argv[])
 			LPQUERY_SERVICE_CONFIG lpqsc = (LPQUERY_SERVICE_CONFIG)LocalAlloc(LPTR, dwBytesNeeded);
 			if (lpqsc == NULL)
 			{
-				print("(Steam) LocalAlloc: %s\n", GetErrorMessage());
+				BridgeLog("(Steam) LocalAlloc: %s", GetErrorMessage());
 				ExitBridge(1);
 			}
 
 			if (!QueryServiceConfig(schService, lpqsc, dwBytesNeeded, &dwBytesNeeded))
 			{
-				print("(Steam) QueryServiceConfig: %s\n", GetErrorMessage());
+				BridgeLog("(Steam) QueryServiceConfig: %s", GetErrorMessage());
 				ExitBridge(1);
 			}
 
@@ -213,7 +214,7 @@ void HandleArguments(int argc, char *argv[])
 			char *unixPath = getenv_custom("BRIDGE_PATH");
 			if (unixPath == NULL)
 			{
-				print("(Steam) BRIDGE_PATH not set\n");
+				BridgeLog("(Steam) BRIDGE_PATH not set");
 				ExitBridge(1);
 			}
 			WCHAR *dosPath = wine_get_dos_file_name(unixPath);
@@ -221,20 +222,20 @@ void HandleArguments(int argc, char *argv[])
 			WideCharToMultiByte(CP_ACP, 0, dosPath, -1, asciiPath, MAX_PATH, NULL, NULL);
 
 			strcat_s(asciiPath, MAX_PATH, " --service");
-			print("(Steam) Binary path: %s\n", asciiPath);
+			BridgeLog("(Steam) Binary path: %s", asciiPath);
 
 			if (strcmp(lpqsc->lpBinaryPathName, asciiPath) != 0)
 			{
-				print("(Steam) Service binary path is not correct, updating...\n");
+				BridgeLog("(Steam) Service binary path is not correct, updating...");
 				ChangeServiceConfig(schService, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
 									asciiPath, NULL, NULL, NULL, NULL, NULL, NULL);
 			}
 			else
-				print("(Steam) Service binary path is correct\n");
+				BridgeLog("(Steam) Service binary path is correct");
 			HeapFree(GetProcessHeap(), 0, asciiPath);
 		}
 
-		print("(Steam) Starting service and then exiting...\n");
+		BridgeLog("(Steam) Starting service and then exiting...");
 
 		if (StartService(schService, 0, NULL) != FALSE)
 		{
@@ -272,44 +273,44 @@ void HandleArguments(int argc, char *argv[])
 	{
 		if (argc < 3)
 		{
-			print("No directory provided\n");
+			BridgeLog("No directory provided");
 			ExitBridge(1);
 		}
 
 		SetEnvironmentVariable("BRIDGE_RPC_PATH", argv[2]);
-		print("BRIDGE_RPC_PATH has been set to \"%s\"\n", argv[2]);
+		BridgeLog("BRIDGE_RPC_PATH has been set to \"%s\"", argv[2]);
 		CreateBridge();
 		ExitBridge(0);
 	}
 	else if (strcmp(argv[1], "--help") == 0)
 	{
-		print("Usage:\n"
-			  "  %s [args]\n"
-			  "\n"
-			  "Arguments:\n"
-			  "  --help         Show this help\n"
-			  "\n"
-			  "  --version      Show version\n"
-			  "\n"
-			  "  --install      Install service\n"
-			  "        Copy the binary to C:\\windows\\bridge.exe and register it as a service\n"
-			  "\n"
-			  "  --uninstall    Uninstall service\n"
-			  "        Remove the service and delete C:\\windows\\bridge.exe\n"
-			  "\n"
-			  "  --steam        Reserved for Steam\n"
-			  "        Start the service and exit (used with bridge.sh)\n"
-			  "\n"
-			  "  --no-service   Do not run as service\n"
-			  "        (only for --steam)\n"
-			  "\n"
-			  "  --service      Reserved for service\n"
-			  "\n"
-			  "  --rpc <dir>    Set RPC_PATH environment variable\n"
-			  "        Used to specify the directory where 'discord-ipc-0' is located\n"
-			  "\n"
-			  "Note: If no arguments are provided, the GUI will be shown instead\n",
-			  argv[0]);
+		BridgeLogRaw("Usage:\n"
+					 "  %s [args]\n"
+					 "\n"
+					 "Arguments:\n"
+					 "  --help         Show this help\n"
+					 "\n"
+					 "  --version      Show version\n"
+					 "\n"
+					 "  --install      Install service\n"
+					 "        Copy the binary to C:\\windows\\bridge.exe and register it as a service\n"
+					 "\n"
+					 "  --uninstall    Uninstall service\n"
+					 "        Remove the service and delete C:\\windows\\bridge.exe\n"
+					 "\n"
+					 "  --steam        Reserved for Steam\n"
+					 "        Start the service and exit (used with bridge.sh)\n"
+					 "\n"
+					 "  --no-service   Do not run as service\n"
+					 "        (only for --steam)\n"
+					 "\n"
+					 "  --service      Reserved for service\n"
+					 "\n"
+					 "  --rpc <dir>    Set RPC_PATH environment variable\n"
+					 "        Used to specify the directory where 'discord-ipc-0' is located\n"
+					 "\n"
+					 "Note: If no arguments are provided, the GUI will be shown instead\n",
+					 argv[0]);
 		ExitBridge(0);
 	}
 }
@@ -325,9 +326,11 @@ int main(int argc, char *argv[])
 	LogInit();
 	DetectWine();
 
-	print("rpc-bridge v%s %s-%s %s %s\n",
-		  VER_VERSION_STR, GIT_BRANCH, GIT_COMMIT,
-		  IsLinux ? "Linux" : "macOS", wine_get_build_id());
+	const char *__sysname;
+	wine_get_host_version(&__sysname, NULL);
+	BridgeLog("rpc-bridge v%s %s-%s %s %s",
+			  VER_VERSION_STR, GIT_BRANCH, GIT_COMMIT,
+			  __sysname, wine_get_build_id());
 
 	HandleArguments(argc, argv);
 	CreateGUI();

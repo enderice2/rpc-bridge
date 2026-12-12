@@ -6,7 +6,7 @@
 #include <stdio.h>
 
 VOID ExitBridge(UINT uExitCode);
-void print(char const *fmt, ...);
+void BridgeLog(char const *fmt, ...);
 LPTSTR GetErrorMessage();
 
 BOOL IsChildProcess(DWORD parentID, DWORD childID)
@@ -48,10 +48,10 @@ void LaunchGame(int argc, char **argv)
 	int startArg = 1;
 	if (argc > 1)
 	{
-		print("Checking if %s is a valid file\n", argv[1]);
+		BridgeLog("Checking if %s is a valid file", argv[1]);
 		if (FileExists(argv[1]))
 		{
-			print("Checking if %s is a valid executable\n", argv[1]);
+			BridgeLog("Checking if %s is a valid executable", argv[1]);
 			DWORD dwBinaryType;
 			if (!GetBinaryType(argv[1], &dwBinaryType))
 			{
@@ -60,7 +60,7 @@ void LaunchGame(int argc, char **argv)
 						   MB_OK | MB_ICONSTOP);
 				ExitBridge(1);
 			}
-			print("Executable type: %d\n", dwBinaryType);
+			BridgeLog("Executable type: %d", dwBinaryType);
 
 			gamePath = argv[1];
 			startArg = 2;
@@ -69,13 +69,13 @@ void LaunchGame(int argc, char **argv)
 		{
 			MessageBox(NULL, "Invalid game path specified",
 					   NULL, MB_OK | MB_ICONSTOP);
-			print("%s is not a valid file\n", argv[1]);
+			BridgeLog("%s is not a valid file", argv[1]);
 			ExitBridge(1);
 		}
 	}
 	else if (argc == 1)
 	{
-		print("No game path specified. Idling...\n");
+		BridgeLog("No game path specified. Idling...");
 		while (TRUE)
 			Sleep(1000);
 	}
@@ -102,7 +102,7 @@ void LaunchGame(int argc, char **argv)
 		gameArgs = strcat(gameArgs, argv[i]);
 		gameArgs = strcat(gameArgs, " ");
 	}
-	print("Launching \"%s\" with arguments \"%s\"\n", gamePath, gameArgs);
+	BridgeLog("Launching \"%s\" with arguments \"%s\"", gamePath, gameArgs);
 	if (!CreateProcess(gamePath, gameArgs, NULL, NULL, FALSE,
 					   0, NULL, NULL, &game_si, &game_pi))
 	{
@@ -112,9 +112,9 @@ void LaunchGame(int argc, char **argv)
 	}
 	LocalFree(gameArgs);
 	DWORD parentID = game_pi.dwProcessId;
-	print("Waiting for PID %d to exit...\n", game_pi.dwProcessId);
+	BridgeLog("Waiting for PID %d to exit...", game_pi.dwProcessId);
 	WaitForSingleObject(game_pi.hProcess, INFINITE);
-	print("PID %d exited\n", game_pi.dwProcessId);
+	BridgeLog("PID %d exited", game_pi.dwProcessId);
 
 	HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 	PROCESSENTRY32 pe32;
@@ -131,7 +131,7 @@ void LaunchGame(int argc, char **argv)
 					WaitForSingleObject(OpenProcess(SYNCHRONIZE, FALSE,
 													pe32.th32ProcessID),
 										INFINITE);
-					print("Waiting for PID %d\n", pe32.th32ProcessID);
+					BridgeLog("Waiting for PID %d", pe32.th32ProcessID);
 				}
 			} while (Process32Next(hSnapshot, &pe32));
 		}
@@ -145,5 +145,5 @@ void LaunchGame(int argc, char **argv)
 	}
 
 	CloseHandle(game_pi.hProcess);
-	print("Game exited\n");
+	BridgeLog("Game exited");
 }

@@ -64,7 +64,7 @@ typedef struct
 
 /* Shared with main file */
 VOID ExitBridge(UINT uExitCode);
-void print(char const *fmt, ...);
+void BridgeLog(char const *fmt, ...);
 LPTSTR GetErrorMessage();
 extern BOOL RunningAsService;
 extern BOOL RetryNewConnection;
@@ -192,13 +192,13 @@ static char *sc_getenv(const char *name)
 		char *value = getenv(name);
 		if (value == NULL)
 		{
-			print("Failed to get environment variable: %s\n", name);
+			BridgeLog("Failed to get environment variable: %s", name);
 
 			/* Use GetEnvironmentVariable as a last resort */
 			DWORD ret = GetEnvironmentVariable(name, lpBuffer, sizeof(lpBuffer));
 			if (ret == 0)
 			{
-				print("GetEnvironmentVariable(\"%s\", ...) failed: %d\n", name, ret);
+				BridgeLog("GetEnvironmentVariable(\"%s\", ...) failed: %d", name, ret);
 				return NULL;
 			}
 			return lpBuffer;
@@ -211,7 +211,7 @@ static char *sc_getenv(const char *name)
 		environStr = sys_mmap(0x20000, 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
 
 	if ((uintptr_t)environStr > 0x7effffff)
-		print("Warning: environStr %#lx is above 2GB\n", environStr);
+		BridgeLog("Warning: environStr %#lx is above 2GB", environStr);
 
 	const char *linux_environ = "/proc/self/environ";
 	memcpy(environStr, linux_environ, strlen(linux_environ) + 1);
@@ -220,7 +220,7 @@ static char *sc_getenv(const char *name)
 
 	if (fd < 0)
 	{
-		print("Failed to open /proc/self/environ: %d\n", fd);
+		BridgeLog("Failed to open /proc/self/environ: %d", fd);
 		return NULL;
 	}
 
@@ -266,12 +266,12 @@ int SC_ConnectToSocket()
 		if (runtime == NULL)
 		{
 			runtime = "/tmp/rpc-bridge/tmpdir";
-			print("IPC directory not set, fallback to /tmp/rpc-bridge/tmpdir\n");
+			BridgeLog("IPC directory not set, fallback to /tmp/rpc-bridge/tmpdir");
 
 			DWORD dwAttrib = GetFileAttributes(runtime);
 			if (dwAttrib == INVALID_FILE_ATTRIBUTES || !(dwAttrib & FILE_ATTRIBUTE_DIRECTORY))
 			{
-				print("IPC directory does not exist: %s. If you're on MacOS, see the github guide on how to install the launchd service.\n", runtime);
+				BridgeLog("IPC directory does not exist: %s. If you're on MacOS, see the github guide on how to install the launchd service.", runtime);
 
 				int result = MessageBox(NULL, "IPC directory does not exist\nDo you want to open the installation guide?",
 										"Directory not found",
@@ -283,7 +283,7 @@ int SC_ConnectToSocket()
 		}
 	}
 
-	print("SC IPC directory: %s\n", runtime);
+	BridgeLog("SC IPC directory: %s", runtime);
 
 	const char *discordUnixSockets[] = {
 		"%s/discord-ipc-%d",
@@ -306,12 +306,12 @@ int SC_ConnectToSocket()
 		for (int j = 0; j < 10; j++)
 		{
 			snprintf(path, sizeof(path), discordUnixSockets[i], runtime, j);
-			print("SC Probing %s\n", path);
+			BridgeLog("SC Probing %s", path);
 
 			int fd = sys_socket(AF_UNIX, SOCK_STREAM, 0);
 			if (fd < 0)
 			{
-				print("SC socket() failed: %d\n", fd);
+				BridgeLog("SC socket() failed: %d", fd);
 				ExitBridge(1);
 			}
 
@@ -321,10 +321,10 @@ int SC_ConnectToSocket()
 
 			if (sys_connect(fd, socketAddr, sizeof(*socketAddr)) == 0)
 			{
-				print("SC Connected to %s\n", path);
+				BridgeLog("SC Connected to %s", path);
 				return fd;
 			}
-			print("    error: %d\n", -1);
+			BridgeLog("    error: %d", -1);
 			sys_close(fd);
 		}
 	}
@@ -338,7 +338,7 @@ int SC_ConnectToSocket()
 void SC_PipeBufferInThread(LPVOID lpParam)
 {
 	SC_BRIDGE_THREAD *bt = (SC_BRIDGE_THREAD *)lpParam;
-	print("SC IN thread fd:%d pipe:%#x\n", bt->fd, bt->hPipe);
+	BridgeLog("SC IN thread fd:%d pipe:%#x", bt->fd, bt->hPipe);
 	char buffer[BUFFER_LENGTH];
 	int EOFCount = 0;
 
@@ -347,7 +347,7 @@ void SC_PipeBufferInThread(LPVOID lpParam)
 		int r = sys_read(bt->fd, buffer, BUFFER_LENGTH);
 		if (unlikely(r < 0))
 		{
-			print("SC IN read error: %d\n", r);
+			BridgeLog("SC IN read error: %d", r);
 			Sleep(1000);
 			continue;
 		}
@@ -357,7 +357,7 @@ void SC_PipeBufferInThread(LPVOID lpParam)
 			EOFCount++;
 			if (EOFCount > 4)
 			{
-				print("SC IN EOF exceeded\n");
+				BridgeLog("SC IN EOF exceeded");
 				RetryNewConnection = TRUE;
 				TerminateThread(hOut, 0);
 				break;
@@ -374,7 +374,7 @@ void SC_PipeBufferInThread(LPVOID lpParam)
 			if (GetLastError() == ERROR_BROKEN_PIPE)
 			{
 				RetryNewConnection = TRUE;
-				print("SC IN broken pipe\n");
+				BridgeLog("SC IN broken pipe");
 				break;
 			}
 			Sleep(1000);
@@ -412,7 +412,7 @@ void SC_PipeBufferInThread(LPVOID lpParam)
 void SC_PipeBufferOutThread(LPVOID lpParam)
 {
 	SC_BRIDGE_THREAD *bt = (SC_BRIDGE_THREAD *)lpParam;
-	print("SC OUT thread fd:%d pipe:%#x\n", bt->fd, bt->hPipe);
+	BridgeLog("SC OUT thread fd:%d pipe:%#x", bt->fd, bt->hPipe);
 	char buffer[BUFFER_LENGTH];
 
 	while (TRUE)
@@ -424,7 +424,7 @@ void SC_PipeBufferOutThread(LPVOID lpParam)
 			if (GetLastError() == ERROR_BROKEN_PIPE)
 			{
 				RetryNewConnection = TRUE;
-				print("SC OUT broken pipe\n");
+				BridgeLog("SC OUT broken pipe");
 				break;
 			}
 			Sleep(1000);
@@ -465,7 +465,7 @@ void SC_CreateBridge()
 	if (hTest != INVALID_HANDLE_VALUE)
 	{
 		CloseHandle(hTest);
-		print("SC hPipe already exists\n");
+		BridgeLog("SC hPipe already exists");
 		if (!RunningAsService)
 			MessageBox(NULL, "Pipe already exists", "Error", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
@@ -478,52 +478,52 @@ void SC_CreateBridge()
 								   BUFFER_LENGTH, BUFFER_LENGTH, 0, NULL);
 	if (hPipe == INVALID_HANDLE_VALUE)
 	{
-		print("SC Failed to create hPipe: %d\n", GetLastError());
+		BridgeLog("SC Failed to create hPipe: %d", GetLastError());
 		if (!RunningAsService)
 			MessageBox(NULL, GetErrorMessage(), "Failed to create pipe", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
 
-	print("SC hPipe %s(%#x) created\n", lpszPipename, hPipe);
+	BridgeLog("SC hPipe %s(%#x) created", lpszPipename, hPipe);
 
 Reconnect:
-	print("SC Waiting for hPipe connection\n");
+	BridgeLog("SC Waiting for hPipe connection");
 	if (!ConnectNamedPipe(hPipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED)
 	{
 		/* The client may connect between pipe creation and ConnectNamedPipe; MSDN treats that as a successful connection. */
-		print("SC Failed to connect hPipe: %d\n", GetLastError());
+		BridgeLog("SC Failed to connect hPipe: %d", GetLastError());
 		if (!RunningAsService)
 			MessageBox(NULL, GetErrorMessage(), NULL, MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
-	print("SC hPipe connected\n");
+	BridgeLog("SC hPipe connected");
 
 	int fd = SC_ConnectToSocket();
-	print("SC Connected to Discord\n");
+	BridgeLog("SC Connected to Discord");
 
 	SC_BRIDGE_THREAD bt = {fd, hPipe};
 
 	hIn = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)SC_PipeBufferInThread, &bt, 0, NULL);
-	print("SC Created IN thread %#lx\n", hIn);
+	BridgeLog("SC Created IN thread %#lx", hIn);
 	hOut = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)SC_PipeBufferOutThread, &bt, 0, NULL);
-	print("SC Created OUT thread %#lx\n", hOut);
+	BridgeLog("SC Created OUT thread %#lx", hOut);
 
 	if (hIn == NULL || hOut == NULL)
 	{
-		print("SC Failed to create threads: %s\n", GetErrorMessage());
+		BridgeLog("SC Failed to create threads: %s", GetErrorMessage());
 		if (!RunningAsService)
 			MessageBox(NULL, GetErrorMessage(), "Failed to create threads", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
 
-	print("SC Waiting for threads to exit\n");
+	BridgeLog("SC Waiting for threads to exit");
 	WaitForSingleObject(hOut, INFINITE);
-	print("SC OUT thread exited\n");
+	BridgeLog("SC OUT thread exited");
 
 	if (RetryNewConnection)
 	{
 		RetryNewConnection = FALSE;
-		print("SC Retrying connection\n");
+		BridgeLog("SC Retrying connection");
 
 		TerminateThread(hIn, 0);
 		TerminateThread(hOut, 0);
@@ -540,7 +540,7 @@ Reconnect:
 	}
 
 	WaitForSingleObject(hIn, INFINITE);
-	print("SC IN thread exited\n");
+	BridgeLog("SC IN thread exited");
 	sys_close(fd);
 	CloseHandle(hPipe);
 }
