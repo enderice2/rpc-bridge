@@ -17,6 +17,19 @@ This bridge takes advantage of the Windows service implementation in Wine, elimi
 Installation will copy itself to `C:\windows\bridge.exe` and create a Windows service.  
 Logs are stored in `C:\windows\logs\bridge.log`.
 
+#### GE-Proton & Proton-CachyOS
+
+Since [`cachyos-11.0-20260519-slr`](https://github.com/CachyOS/proton-cachyos/releases/tag/cachyos-11.0-20260519-slr) & [`GE-Proton11-1`](https://github.com/GloriousEggroll/proton-ge-custom/releases/tag/GE-Proton11-1), rpc-bridge is integrated into both Proton builds.
+
+To enable it, add the following to the game's Steam launch options:
+
+```bash
+PROTON_DISCORD_BRIDGE=1 %command%
+```
+
+> [!IMPORTANT]
+> The Proton integrations are maintained by their respective projects, not by the rpc-bridge maintainer. As a result, bundled versions may not always be up to date with the latest release.
+
 #### Installing inside a prefix
 
 ##### Wine (~/.wine)
