@@ -17,7 +17,7 @@ This bridge takes advantage of the Windows service implementation in Wine, elimi
 Installation will copy itself to `C:\windows\bridge.exe` and create a Windows service.  
 Logs are stored in `C:\windows\logs\bridge.log`.
 
-#### GE-Proton & Proton-CachyOS
+### GE-Proton & Proton-CachyOS
 
 Since [`cachyos-11.0-20260519-slr`](https://github.com/CachyOS/proton-cachyos/releases/tag/cachyos-11.0-20260519-slr) & [`GE-Proton11-1`](https://github.com/GloriousEggroll/proton-ge-custom/releases/tag/GE-Proton11-1), rpc-bridge is integrated into both Proton builds.
 
@@ -30,7 +30,7 @@ PROTON_DISCORD_BRIDGE=1 %command%
 > [!IMPORTANT]
 > The Proton integrations are maintained by their respective projects, not by the rpc-bridge maintainer. As a result, bundled versions may not always be up to date with the latest release.
 
-#### Installing inside a prefix
+### Installing inside a prefix
 
 ##### Wine (~/.wine)
 
@@ -40,20 +40,20 @@ PROTON_DISCORD_BRIDGE=1 %command%
 
 *Note, an [extra step](https://github.com/EnderIce2/rpc-bridge?tab=readme-ov-file#macos) is needed on MacOS*
 
-##### Lutris
+#### Lutris
 
 - Click on a game and select `Run EXE inside Wine prefix`.
     - ![lutris](docs/assets/lutris.png)
 - The same process can be followed as in Wine.
 
-##### Steam
+#### Steam
 
 - Right click on the game and select `Properties`.
 - Under `Set Launch Options`, add the following:
     - ![bridge.sh](docs/assets/steam_script.png "Set Launch Options to the path of the bridge.sh")
 - The `bridge.sh` script must be in the same directory as `bridge.exe`.
 
-#### If you use Flatpak
+### If you use Flatpak
 
 - If you are running Steam, Lutris, etc in a Flatpak, you will need to allow the bridge to access the `/run/user/1000/discord-ipc-0` file.
 	- ##### By using [Flatseal](https://flathub.org/apps/details/com.github.tchx84.Flatseal)
@@ -65,7 +65,7 @@ PROTON_DISCORD_BRIDGE=1 %command%
 		- Globally
 			- `flatpak override --user --filesystem=xdg-run/discord-ipc-0 --filesystem=xdg-run/.flatpak/dev.vencord.Vesktop:create --filesystem=xdg-run/.flatpak/com.discordapp.Discord:create`
 
-##### MacOS
+### MacOS
 
 The steps for MacOS are almost the same, but due to the way `$TMPDIR` works, you will have to install a **LaunchAgent**.
 
