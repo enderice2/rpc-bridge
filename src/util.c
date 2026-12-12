@@ -97,9 +97,9 @@ void DetectWine()
 
 	if (!GetProcAddress(hNTdll, "wine_get_version"))
 	{
-		BridgeLog("This program is only intended to run under Wine.");
-		MessageBox(hwnd, "This program is only intended to run under Wine.",
-				   "Error", MB_OK | MB_ICONINFORMATION);
+		BridgeLog("rpc-bridge is intended to run only on Wine.");
+		MessageBox(hwnd, "rpc-bridge is intended to run only on Wine.",
+				   "Error", MB_OK | MB_ICONERROR);
 		ExitBridge(1);
 	}
 
