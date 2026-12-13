@@ -27,13 +27,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
       - name: Build Dev Container
         uses: devcontainers/ci@v0.3
         with:
           push: never
           runCmd: BRIDGE_DEBUG=0 make build
 
-      - name: artifact
+      - name: Upload Artifact
         uses: actions/upload-artifact@v7
         with:
           name: bridge
@@ -44,13 +45,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
       - name: Build Dev Container
         uses: devcontainers/ci@v0.3
         with:
           push: never
           runCmd: BRIDGE_DEBUG=1 make build
 
-      - name: artifact
+      - name: Upload Artifact
         uses: actions/upload-artifact@v7
         with:
           name: bridge-debug
