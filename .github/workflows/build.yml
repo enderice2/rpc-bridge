@@ -25,13 +25,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-
-      - name: dependencies
-        run: sudo apt update && sudo apt -y install gcc-mingw-w64 make
-
-      - name: make
-        run: make
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Build Dev Container and run tests
+        uses: devcontainers/ci@v0.3
+        with:
+          push: never
+          runCmd: BRIDGE_DEBUG=0 make build
 
       - name: artifact
         uses: actions/upload-artifact@v7
@@ -39,26 +39,64 @@ jobs:
           name: bridge
           path: dist
 
+  build-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Build Dev Container and run tests
+        uses: devcontainers/ci@v0.3
+        with:
+          push: never
+          runCmd: BRIDGE_DEBUG=1 make build
+
+      - name: artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bridge-debug
+          path: dist
+
   nightly:
     if: github.event_name != 'pull_request'
     name: Upload Nightly Build to GitHub Releases
     runs-on: ubuntu-latest
-    needs: [build]
+    needs: [build, build-debug]
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout repository
+        uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Download All Builds
+      - name: Download Release Build
         uses: actions/download-artifact@v8
         with:
-          path: bridge
+          name: bridge
+          path: release/bridge
+
+      - name: Download Debug Build
+        uses: actions/download-artifact@v8
+        with:
+          name: bridge-debug
+          path: release/bridge-debug
+
+      - name: Create ZIP Archives
+        shell: bash
+        run: |
+          (
+            cd release/bridge
+            zip -r ../bridge.zip .
+          )
+
+          (
+            cd release/bridge-debug
+            zip -r ../bridge-debug.zip .
+          )
 
       - name: Display structure of downloaded files
         run: ls -R
 
       - name: Update Nightly
-        run: gh release upload nightly bridge/* -R ${{github.repository}} --clobber
+        run: gh release upload nightly release/bridge.zip release/bridge-debug.zip -R ${{github.repository}} --clobber
         env:
           GH_TOKEN: ${{ github.token }}

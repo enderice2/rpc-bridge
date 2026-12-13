@@ -1,7 +1,8 @@
 {
 	"name": "rpc-bridge",
 	"build": {
-		"dockerfile": "Dockerfile"
+		"dockerfile": "Dockerfile",
+		"context": ".."
 	},
 	"customizations": {
 		"vscode": {
