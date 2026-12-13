@@ -36,17 +36,32 @@ WARNFLAGS := \
 	-Wno-incompatible-pointer-types
 
 ifeq ($(BRIDGE_DEBUG),1)
+CFLAGS += -DBRIDGE_DEBUG=1
 DBGFLAGS = -g -O0 -ggdb3 -Wall
 endif
+
+# The compiler flags are part of the build state, but make cannot see a
+# changed variable. Keep a stamp that is rewritten only when BRIDGE_DEBUG
+# changes, and make every object depend on it.
+CONFIG_STAMP := $(BUILD_DIR)/.build-config
+CONFIG_VALUE := BRIDGE_DEBUG=$(if $(filter 1,$(BRIDGE_DEBUG)),1,0)
+
+.PHONY: FORCE
+FORCE:
+
+$(CONFIG_STAMP): FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' '$(CONFIG_VALUE)' > $@.tmp
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
 
 all: build
 
 build: $(OUTROOT)/bridge.exe
 
-$(OUTROOT)/bridge.exe: $(OBJS)
+$(OUTROOT)/bridge.exe: $(OBJS) $(CONFIG_STAMP)
 	$(CC) $(OBJS) $(LDFLAGS) $(WARNFLAGS) $(DBGFLAGS) -o $@
 
-$(OBJROOT)/%.o: %.c
+$(OBJROOT)/%.o: %.c $(CONFIG_STAMP)
 	@mkdir -p $(dir $@) $(dir $(DEPROOT)/$*)
 	$(CC) $(CFLAGS) -MMD -MP -MF $(DEPROOT)/$*.d $(WARNFLAGS) $(DBGFLAGS) -c $< -o $@
 

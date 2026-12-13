@@ -140,14 +140,20 @@ void DetectWine()
  * https://gitlab.winehq.org/wine/wine/-/merge_requests/2786 (abandoned)
  * https://gitlab.winehq.org/wine/wine/-/merge_requests/7650
  * After years, AF_UNIX is still implemented only on staging.
- * FIXME: When AF_UNIX is on stable branch, rewrite the code.
  */
 BRIDGE_AFUNIX CheckAFUNIXSupport()
 {
 	WSADATA wsa;
 	WSAStartup(MAKEWORD(2, 2), &wsa);
+
 	SOCKET probe = socket(AF_UNIX, SOCK_STREAM, 0);
-	if (probe == INVALID_SOCKET && WSAGetLastError() == WSAEAFNOSUPPORT)
+	int probeError = (probe == INVALID_SOCKET) ? WSAGetLastError() : 0;
+
+	/**
+	 * This function is only a probe: it starts Winsock, checks, and always
+	 * releases it again. The transport that actually uses sockets calls
+	 * WSAStartup() for real in IpcInit(). */
+	if (probe == INVALID_SOCKET && probeError == WSAEAFNOSUPPORT)
 	{
 		/* Wine 11.5+ traps raw syscalls (Syscall User Dispatch), so the fallback only
 		 * works on older Wine and Proton; newer Wine needs Staging's AF_UNIX support. */
@@ -159,23 +165,28 @@ BRIDGE_AFUNIX CheckAFUNIXSupport()
 		int major = 0, minor = 0;
 		sscanf(version, "%d.%d", &major, &minor);
 		BOOL syscallsTrapped = major > 11 || (major == 11 && minor >= 5);
+
+		WSACleanup();
 		if (syscallsTrapped && strstr(build_id, "Staging") == NULL)
 			return BRIDGE_AFUNIX_NOT_SUPPORTED;
-		WSACleanup();
 		return BRIDGE_AFUNIX_SYSCALL_FALLBACK;
 	}
 	else if (probe != INVALID_SOCKET)
 	{
 		closesocket(probe);
+		WSACleanup();
 		return BRIDGE_AFUNIX_SUPPORTED;
 	}
 	else
 	{
-		BridgeLog("socket: %d", WSAGetLastError());
+		BridgeLog("socket: %d", probeError);
 		WSACleanup();
 		if (!RunningAsService)
 		{
-			MessageBox(hwnd, WSAGetLastError(),
+			char message[128];
+			snprintf(message, sizeof(message),
+					 "Failed to create socket: %d", probeError);
+			MessageBox(hwnd, message,
 					   "Failed to create socket",
 					   MB_OK | MB_ICONSTOP);
 		}

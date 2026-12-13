@@ -2,32 +2,51 @@
 #include <windows.h>
 #include <winuser.h>
 #include <stdio.h>
+#include <string.h>
+#include <wchar.h>
 
 #include "bridge.h"
-
-#define likely(expr) (__builtin_expect(!!(expr), 1))
-#define unlikely(expr) (__builtin_expect(!!(expr), 0))
+#include "ipc.h"
 
 #define BUFFER_LENGTH 2048
 
-typedef unsigned short sa_family_t;
-struct sockaddr_un
-{
-	sa_family_t sun_family; /* AF_UNIX */
-	char sun_path[108];		/* Pathname */
-};
+/* One Wine pipe per Discord client socket. Discord uses at most 10 slots. */
+#define MAX_IPC_INSTANCES 10
+#define MAX_DISCORD_SOCKETS 64
+#define IPC_SCAN_INTERVAL_MS 1000
 
 typedef struct
 {
-	SOCKET hSocket;
+	char path[512];
+	int preferredIndex;
+} IPC_SOCKET;
+
+typedef struct
+{
+	BOOL active;
+	int index;
+	char unixPath[512];
 	HANDLE hPipe;
-} BRIDGE_THREAD;
+	HANDLE hThread;
+	IPC_CONNECTION connection;
+	HANDLE hIn;
+	HANDLE hOut;
+	BRIDGE_THREAD bt;
+	volatile LONG stop;
+	volatile LONG threadExited;
+} IPC_INSTANCE;
 
-BOOL RetryNewConnection;
-HANDLE hOut = NULL;
-HANDLE hIn = NULL;
+static IPC_INSTANCE g_instances[MAX_IPC_INSTANCES];
+static volatile LONG g_bridgeStop = FALSE;
 
-extern void SC_CreateBridge();
+static const char *discordSocketDirs[] = {
+	"%s",
+	"%s/app/com.discordapp.Discord",
+	"%s/.flatpak/dev.vencord.Vesktop/xdg-run",
+	"%s/.flatpak/com.discordapp.Discord/xdg-run",
+	"%s/snap.discord",
+	"%s/snap.discord-canary",
+};
 
 char *getenv_custom(const char *name)
 {
@@ -81,7 +100,7 @@ char *getenv_custom(const char *name)
 			return NULL;
 		}
 
-		BridgeLog("getenv_custom(\"%s\") failed", name);
+		BridgeLog("Reading \"%s\" from /proc/self/environ failed", name);
 	}
 
 	/* Use GetEnvironmentVariable as a last resort */
@@ -124,288 +143,423 @@ const char *FindIPC()
 	{
 		BridgeLog("IPC directory does not exist: %s. Check the github guide on how to install the launchd service.", runtime);
 
-		int result = MessageBox(hwnd, "IPC directory does not exist\nDo you want to open the installation guide?",
-								"Directory not found",
-								MB_YESNO | MB_ICONSTOP);
-		if (result == IDYES)
-			ShellExecute(NULL, "open", "https://enderice2.github.io/rpc-bridge/macos.html", NULL, NULL, SW_SHOWNORMAL);
+		if (!RunningAsService)
+		{
+			int result = MessageBox(hwnd, "IPC directory does not exist\nDo you want to open the installation guide?",
+									"Directory not found",
+									MB_YESNO | MB_ICONSTOP);
+			if (result == IDYES)
+				ShellExecute(NULL, "open", "https://enderice2.github.io/rpc-bridge/macos.html", NULL, NULL, SW_SHOWNORMAL);
+		}
 		ExitBridge(1);
 	}
 
 	return runtime;
 }
 
-SOCKET ConnectToSocket()
+/* Return the index of a "discord-ipc-N" file name, or -1. */
+static int ParseIpcIndex(const WCHAR *name)
 {
-	BridgeLog("Connecting to socket");
-	const char *runtime = FindIPC();
-	BridgeLog("IPC directory: %s", runtime);
+	static const WCHAR prefix[] = L"discord-ipc-";
+	const size_t prefixLen = (sizeof(prefix) / sizeof(prefix[0])) - 1;
 
-	if (runtime == NULL)
+	if (wcsncmp(name, prefix, prefixLen) != 0)
+		return -1;
+
+	const WCHAR *p = name + prefixLen;
+	if (*p == L'\0')
+		return -1;
+
+	int value = 0;
+	for (; *p != L'\0'; p++)
 	{
-		BridgeLog("Failed to find IPC directory");
-		if (!RunningAsService)
-		{
-			MessageBox(hwnd, "Failed to find IPC directory.",
-					   "Directory not found",
-					   MB_OK | MB_ICONSTOP);
-		}
-		ExitBridge(1);
+		if (*p < L'0' || *p > L'9')
+			return -1;
+		value = value * 10 + (int)(*p - L'0');
+		if (value > 999)
+			return -1;
 	}
-
-	/* FIXME: WSAEAFNOSUPPORT: https://gitlab.winehq.org/wine/wine/-/merge_requests/2786 */
-	WSADATA wsaData;
-	int iResult = WSAStartup(MAKEWORD(2, 2), &wsaData);
-	if (iResult != 0)
-	{
-		BridgeLog("WSAStartup failed: %d", iResult);
-		ExitBridge(1);
-	}
-
-	/* TODO: check for multiple discord instances and create a pipe for each */
-	const char *discordUnixSockets[] = {
-		"%s/discord-ipc-%d",
-		"%s/app/com.discordapp.Discord/discord-ipc-%d",
-		"%s/.flatpak/dev.vencord.Vesktop/xdg-run/discord-ipc-%d",
-		"%s/.flatpak/com.discordapp.Discord/xdg-run/discord-ipc-%d",
-		"%s/snap.discord/discord-ipc-%d",
-		"%s/snap.discord-canary/discord-ipc-%d",
-	};
-
-	char unixPath[256];
-	for (int i = 0; i < sizeof(discordUnixSockets) / sizeof(discordUnixSockets[0]); i++)
-	{
-		for (int j = 0; j < 10; j++)
-		{
-			snprintf(unixPath, sizeof(unixPath), discordUnixSockets[i], runtime, j);
-			BridgeLog("Probing %s", unixPath);
-
-			SOCKET s = socket(AF_UNIX, SOCK_STREAM, 0);
-			if (s == INVALID_SOCKET)
-			{
-				if (WSAGetLastError() == WSAEAFNOSUPPORT)
-				{
-					BridgeLog("AF_UNIX sockets not supported on this version of Wine/Proton!\nv1.4.0.1 is the version that works for you: https://github.com/enderice2/rpc-bridge/releases/tag/v1.4.0.1");
-					int result = MessageBox(hwnd, "AF_UNIX sockets not supported on this version of Wine/Proton!\nUse an older version of bridge (v1.4.0.1) or install a newer version of Wine/Proton.\n\nDo you want to open the download page for v1.4.0.1?",
-											NULL, MB_YESNO | MB_ICONQUESTION);
-					if (result == IDYES)
-						ShellExecute(NULL, "open", "https://github.com/enderice2/rpc-bridge/releases/tag/v1.4.0.1", NULL, NULL, SW_SHOWNORMAL);
-					WSACleanup();
-					return INVALID_SOCKET;
-				}
-
-				BridgeLog("socket() failed: %d", WSAGetLastError());
-				WSACleanup();
-				ExitBridge(1);
-			}
-
-			struct sockaddr_un addr;
-			addr.sun_family = AF_UNIX;
-			strncpy(addr.sun_path, unixPath, sizeof(addr.sun_path) - 1);
-			addr.sun_path[sizeof(addr.sun_path) - 1] = '\0';
-
-			if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) == 0)
-			{
-				BridgeLog("Connected to %s", unixPath);
-				return s;
-			}
-
-			BridgeLog("    error: %d", WSAGetLastError());
-			closesocket(s);
-		}
-	}
-
-	if (!RunningAsService)
-		MessageBox(hwnd, "Failed to connect to Discord",
-				   "Socket Connection failed", MB_OK | MB_ICONSTOP);
-	ExitBridge(1);
-	return -1;
+	return value;
 }
 
-void PipeBufferInThread(LPVOID lpParam)
+/**
+ * Enumerate the host's discord-ipc-* sockets. This deliberately lists the
+ * directories instead of stat()ing each socket: Wine reports Unix socket
+ * files as invalid in NtQueryAttributesFile, but they are still returned by
+ * a directory scan.
+ */
+static int CollectDiscordSockets(const char *runtime, IPC_SOCKET *sockets, int max)
 {
-	BRIDGE_THREAD *bt = (BRIDGE_THREAD *)lpParam;
-	BridgeLog("IN thread started hSocket:%#x hPipe:%#x", bt->hSocket, bt->hPipe);
-	int EOFCount = 0;
+	int count = 0;
+	const size_t dirCount = sizeof(discordSocketDirs) / sizeof(discordSocketDirs[0]);
 
-	while (TRUE)
+	for (size_t i = 0; i < dirCount && count < max; i++)
 	{
-		char buffer[BUFFER_LENGTH];
-		DWORD dwRead;
-		int recvRet = recv((SOCKET)bt->hSocket, buffer, BUFFER_LENGTH, 0);
-		if (unlikely(recvRet == SOCKET_ERROR))
+		char dir[512];
+		snprintf(dir, sizeof(dir), discordSocketDirs[i], runtime);
+
+		WCHAR *dosDir = wine_get_dos_file_name(dir);
+		if (dosDir == NULL)
+			continue;
+
+		size_t len = wcslen(dosDir);
+		while (len > 0 && dosDir[len - 1] == L'\\')
+			dosDir[--len] = L'\0';
+
+		WCHAR pattern[1024];
+		_snwprintf(pattern, sizeof(pattern) / sizeof(pattern[0]),
+				   L"%s\\discord-ipc-*", dosDir);
+		HeapFree(GetProcessHeap(), 0, dosDir);
+
+		WIN32_FIND_DATAW findData;
+		HANDLE hFind = FindFirstFileW(pattern, &findData);
+		if (hFind == INVALID_HANDLE_VALUE)
+			continue;
+
+		do
 		{
-			int err = WSAGetLastError();
-			if (err == WSAECONNRESET || err == WSAECONNABORTED || err == WSAESHUTDOWN)
-			{
-				RetryNewConnection = TRUE;
-				BridgeLog("IN socket disconnected: %d", err);
+			if (count >= max)
 				break;
-			}
-			BridgeLog("Failed to read from hSocket: %d", err);
-			Sleep(1000);
-			continue;
-		}
-		dwRead = (DWORD)recvRet;
 
-		if (unlikely(dwRead == 0))
-		{
-			BridgeLog("EOF");
-			Sleep(1000);
-
-			if (EOFCount > 4)
-			{
-				BridgeLog("EOF count exceeded");
-				RetryNewConnection = TRUE;
-				TerminateThread(hOut, 0);
-				break;
-			}
-			EOFCount++;
-			continue;
-		}
-		EOFCount = 0;
-
-		BridgeLog("Reading %d bytes from hSocket: \"", dwRead);
-		for (int i = 0; i < dwRead; i++)
-			BridgeLogRaw("%c", buffer[i]);
-		BridgeLogRaw("\"\n");
-
-		DWORD dwWritten;
-		WINBOOL bResult = WriteFile(bt->hPipe, buffer, dwRead, &dwWritten, NULL);
-		if (unlikely(bResult == FALSE))
-		{
-			if (GetLastError() == ERROR_BROKEN_PIPE)
-			{
-				RetryNewConnection = TRUE;
-				BridgeLog("IN Broken pipe");
-				break;
-			}
-
-			BridgeLog("Failed to write to hPipe: %d", GetLastError());
-			Sleep(1000);
-			continue;
-		}
-
-		if (unlikely(dwWritten == 0))
-		{
-			BridgeLog("Failed to write to hPipe: %d", GetLastError());
-			Sleep(1000);
-			continue;
-		}
-
-		DWORD dwTotalWritten = dwWritten;
-		BOOL broken = FALSE;
-		while (dwTotalWritten < dwRead)
-		{
-			bResult = WriteFile(bt->hPipe, buffer + dwTotalWritten, dwRead - dwTotalWritten, &dwWritten, NULL);
-			if (unlikely(bResult == FALSE))
-			{
-				if (GetLastError() == ERROR_BROKEN_PIPE)
-				{
-					RetryNewConnection = TRUE;
-					BridgeLog("IN Broken pipe");
-					broken = TRUE;
-					break;
-				}
-
-				BridgeLog("Failed to write to hPipe: %d", GetLastError());
-				Sleep(1000);
+			int index = ParseIpcIndex(findData.cFileName);
+			if (index < 0)
 				continue;
-			}
 
-			if (unlikely(dwWritten == 0))
-			{
-				BridgeLog("Failed to write to hPipe: %d", GetLastError());
-				Sleep(1000);
+			char name[256];
+			if (WideCharToMultiByte(CP_UTF8, 0, findData.cFileName, -1,
+									name, sizeof(name), NULL, NULL) == 0)
 				continue;
-			}
-			dwTotalWritten += dwWritten;
-		}
-		if (unlikely(broken))
-			break;
+
+			snprintf(sockets[count].path, sizeof(sockets[count].path),
+					 "%s/%s", dir, name);
+			sockets[count].preferredIndex = index;
+			count++;
+		} while (FindNextFileW(hFind, &findData));
+
+		FindClose(hFind);
 	}
+
+	return count;
 }
 
-void PipeBufferOutThread(LPVOID lpParam)
+/* Close one of our own pump thread handles. Null the field first so a
+ * concurrent destroy() leaks it instead of closing it twice. */
+static void ClosePump(HANDLE *handle, BOOL terminate)
 {
-	BRIDGE_THREAD *bt = (BRIDGE_THREAD *)lpParam;
-	BridgeLog("OUT thread started using hSocket:%#x hPipe:%#x", bt->hSocket, bt->hPipe);
+	HANDLE h = *handle;
+	if (h == NULL)
+		return;
 
-	while (TRUE)
+	*handle = NULL;
+
+	if (terminate)
 	{
-		char buffer[BUFFER_LENGTH];
-		DWORD dwRead;
-		WINBOOL bResult = ReadFile(bt->hPipe, buffer, BUFFER_LENGTH, &dwRead, NULL);
-		if (unlikely(bResult == FALSE))
-		{
-			if (GetLastError() == ERROR_BROKEN_PIPE)
-			{
-				RetryNewConnection = TRUE;
-				BridgeLog("OUT Broken pipe");
-				break;
-			}
-
-			BridgeLog("Failed to read from hPipe: %d", GetLastError());
-			Sleep(1000);
-			continue;
-		}
-
-		BridgeLog("Writing %d bytes to hSocket: \"", dwRead);
-		for (int i = 0; i < dwRead; i++)
-			BridgeLogRaw("%c", buffer[i]);
-		BridgeLogRaw("\"\n");
-
-		int sendRet = send((SOCKET)bt->hSocket, buffer, dwRead, 0);
-		if (unlikely(sendRet == SOCKET_ERROR))
-		{
-			int err = WSAGetLastError();
-			if (err == WSAECONNRESET || err == WSAECONNABORTED || err == WSAESHUTDOWN)
-			{
-				RetryNewConnection = TRUE;
-				BridgeLog("OUT socket disconnected: %d", err);
-				break;
-			}
-			BridgeLog("Failed to write to hSocket: %d", err);
-			Sleep(1000);
-			continue;
-		}
-
-		DWORD totalWritten = (DWORD)sendRet;
-		BOOL broken = FALSE;
-		while (totalWritten < dwRead)
-		{
-			int w = send((SOCKET)bt->hSocket, buffer + totalWritten, dwRead - totalWritten, 0);
-			if (unlikely(w == SOCKET_ERROR))
-			{
-				int err = WSAGetLastError();
-				if (err == WSAECONNRESET || err == WSAECONNABORTED || err == WSAESHUTDOWN)
-				{
-					RetryNewConnection = TRUE;
-					broken = TRUE;
-					break;
-				}
-				BridgeLog("Failed to write to hSocket: %d", err);
-				Sleep(1000);
-				continue;
-			}
-
-			if (unlikely(w == 0))
-			{
-				BridgeLog("Failed to write to hSocket: %d", GetLastError());
-				Sleep(1000);
-				continue;
-			}
-			totalWritten += (DWORD)w;
-		}
-		if (unlikely(broken))
-			break;
+		TerminateThread(h, 0);
+		WaitForSingleObject(h, 2000);
 	}
+
+	CloseHandle(h);
+}
+
+/* Serves one Wine pipe: waits for a game, then connects to this client's
+ * socket and pumps until either side disconnects. */
+static DWORD WINAPI IpcInstanceThread(LPVOID lpParam)
+{
+	IPC_INSTANCE *inst = (IPC_INSTANCE *)lpParam;
+	BridgeLog("discord-ipc-%d: serving %s", inst->index, inst->unixPath);
+
+	while (!inst->stop && !g_bridgeStop)
+	{
+		BridgeLog("discord-ipc-%d: waiting for client", inst->index);
+		if (!ConnectNamedPipe(inst->hPipe, NULL) &&
+			GetLastError() != ERROR_PIPE_CONNECTED)
+		{
+			if (!inst->stop && !g_bridgeStop)
+				BridgeLog("discord-ipc-%d: ConnectNamedPipe failed: %d",
+						  inst->index, GetLastError());
+			break;
+		}
+
+		if (inst->stop || g_bridgeStop)
+			break;
+
+		BridgeLog("discord-ipc-%d: client connected", inst->index);
+
+		if (!IpcConnect(&inst->connection, inst->unixPath))
+		{
+			/* The client went away between the scan and the game connecting.
+			 * Disconnect the game; the manager will drop the pipe on its next
+			 * scan if the socket is really gone. */
+			BridgeLog("discord-ipc-%d: client is gone", inst->index);
+			IpcClose(&inst->connection);
+			DisconnectNamedPipe(inst->hPipe);
+			Sleep(200);
+			continue;
+		}
+
+		inst->bt.connection = &inst->connection;
+		inst->bt.hPipe = inst->hPipe;
+		inst->bt.index = inst->index;
+
+		inst->hIn = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)PipeBufferInThread, &inst->bt, 0, NULL);
+		inst->hOut = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)PipeBufferOutThread, &inst->bt, 0, NULL);
+
+		if (inst->hIn == NULL || inst->hOut == NULL)
+		{
+			BridgeLog("discord-ipc-%d: failed to create threads: %s",
+					  inst->index, GetErrorMessage());
+
+			ClosePump(&inst->hIn, TRUE);
+			ClosePump(&inst->hOut, TRUE);
+			IpcClose(&inst->connection);
+			DisconnectNamedPipe(inst->hPipe);
+			Sleep(200);
+			continue;
+		}
+
+		HANDLE pumps[2] = {inst->hIn, inst->hOut};
+		DWORD wait = WaitForMultipleObjects(2, pumps, FALSE, INFINITE);
+
+		if (wait == WAIT_OBJECT_0)
+		{
+			ClosePump(&inst->hIn, FALSE);
+			ClosePump(&inst->hOut, TRUE);
+		}
+		else if (wait == WAIT_OBJECT_0 + 1)
+		{
+			ClosePump(&inst->hIn, TRUE);
+			ClosePump(&inst->hOut, FALSE);
+		}
+		else
+		{
+			ClosePump(&inst->hIn, TRUE);
+			ClosePump(&inst->hOut, TRUE);
+		}
+
+		IpcClose(&inst->connection);
+		DisconnectNamedPipe(inst->hPipe);
+	}
+
+	BridgeLog("discord-ipc-%d: thread exiting", inst->index);
+	InterlockedExchange(&inst->threadExited, TRUE);
+	return 0;
+}
+
+static HANDLE CreateIpcPipe(int index)
+{
+	char name[64];
+	snprintf(name, sizeof(name), "\\\\.\\pipe\\discord-ipc-%d", index);
+
+	return CreateNamedPipeA(name, PIPE_ACCESS_DUPLEX,
+							PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+							PIPE_UNLIMITED_INSTANCES,
+							BUFFER_LENGTH, BUFFER_LENGTH, 0, NULL);
+}
+
+static BOOL IsIndexInUse(int index)
+{
+	for (int i = 0; i < MAX_IPC_INSTANCES; i++)
+	{
+		if (g_instances[i].active && g_instances[i].index == index)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static IPC_INSTANCE *FindInstanceByPath(const char *path)
+{
+	for (int i = 0; i < MAX_IPC_INSTANCES; i++)
+	{
+		if (g_instances[i].active && strcmp(g_instances[i].unixPath, path) == 0)
+			return &g_instances[i];
+	}
+	return NULL;
+}
+
+static void DestroyInstance(IPC_INSTANCE *inst, const char *reason)
+{
+	BridgeLog("discord-ipc-%d: removing (%s)", inst->index, reason);
+	inst->stop = 1;
+
+	/* Stop the instance thread first: it is then frozen and cannot create or
+	 * close any more handles while we clean up. */
+	if (inst->hThread != NULL)
+	{
+		TerminateThread(inst->hThread, 0);
+		WaitForSingleObject(inst->hThread, 2000);
+		CloseHandle(inst->hThread);
+		inst->hThread = NULL;
+	}
+
+	if (inst->hIn != NULL)
+	{
+		TerminateThread(inst->hIn, 0);
+		WaitForSingleObject(inst->hIn, 2000);
+		CloseHandle(inst->hIn);
+		inst->hIn = NULL;
+	}
+
+	if (inst->hOut != NULL)
+	{
+		TerminateThread(inst->hOut, 0);
+		WaitForSingleObject(inst->hOut, 2000);
+		CloseHandle(inst->hOut);
+		inst->hOut = NULL;
+	}
+
+	IpcClose(&inst->connection);
+
+	if (inst->hPipe != NULL)
+	{
+		CloseHandle(inst->hPipe);
+		inst->hPipe = NULL;
+	}
+
+	inst->active = FALSE;
+}
+
+static BOOL CreateInstance(const IPC_SOCKET *sock)
+{
+	if (FindInstanceByPath(sock->path) != NULL)
+		return TRUE;
+
+	IPC_INSTANCE *inst = NULL;
+	for (int i = 0; i < MAX_IPC_INSTANCES; i++)
+	{
+		if (!g_instances[i].active)
+		{
+			inst = &g_instances[i];
+			break;
+		}
+	}
+
+	if (inst == NULL)
+	{
+		BridgeLog("No free instance slot for %s", sock->path);
+		return FALSE;
+	}
+
+	int index = -1;
+	if (sock->preferredIndex >= 0 && sock->preferredIndex < MAX_IPC_INSTANCES &&
+		!IsIndexInUse(sock->preferredIndex))
+	{
+		index = sock->preferredIndex;
+	}
+	else
+	{
+		for (int i = 0; i < MAX_IPC_INSTANCES; i++)
+		{
+			if (!IsIndexInUse(i))
+			{
+				index = i;
+				break;
+			}
+		}
+	}
+
+	if (index < 0)
+	{
+		BridgeLog("No free discord-ipc index for %s", sock->path);
+		return FALSE;
+	}
+
+	memset(inst, 0, sizeof(*inst));
+	inst->index = index;
+	snprintf(inst->unixPath, sizeof(inst->unixPath), "%s", sock->path);
+	IpcConnectionInit(&inst->connection);
+
+	inst->hPipe = CreateIpcPipe(index);
+	if (inst->hPipe == INVALID_HANDLE_VALUE)
+	{
+		BridgeLog("Failed to create pipe discord-ipc-%d: %d", index, GetLastError());
+		inst->hPipe = NULL;
+		return FALSE;
+	}
+
+	inst->active = TRUE;
+	inst->hThread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)IpcInstanceThread,
+								 inst, 0, NULL);
+	if (inst->hThread == NULL)
+	{
+		BridgeLog("Failed to create thread for discord-ipc-%d: %s",
+				  index, GetErrorMessage());
+		CloseHandle(inst->hPipe);
+		inst->hPipe = NULL;
+		inst->active = FALSE;
+		return FALSE;
+	}
+
+	BridgeLog("Created discord-ipc-%d -> %s", index, sock->path);
+	return TRUE;
+}
+
+static void ReconcileInstances(const IPC_SOCKET *sockets, int count)
+{
+	for (int i = 0; i < MAX_IPC_INSTANCES; i++)
+	{
+		if (!g_instances[i].active)
+			continue;
+
+		if (g_instances[i].threadExited)
+		{
+			DestroyInstance(&g_instances[i], "instance thread exited");
+			continue;
+		}
+
+		BOOL found = FALSE;
+		for (int j = 0; j < count; j++)
+		{
+			if (strcmp(g_instances[i].unixPath, sockets[j].path) == 0)
+			{
+				found = TRUE;
+				break;
+			}
+		}
+
+		if (!found)
+			DestroyInstance(&g_instances[i], "socket disappeared");
+	}
+
+	for (int j = 0; j < count; j++)
+		CreateInstance(&sockets[j]);
+}
+
+static void RunBridgeManager(const char *runtime)
+{
+	BridgeLog("Watching for Discord IPC sockets in %s", runtime);
+
+	while (!g_bridgeStop)
+	{
+		IPC_SOCKET sockets[MAX_DISCORD_SOCKETS];
+		int count = CollectDiscordSockets(runtime, sockets, MAX_DISCORD_SOCKETS);
+		ReconcileInstances(sockets, count);
+
+		for (int i = 0; i < IPC_SCAN_INTERVAL_MS / 100 && !g_bridgeStop; i++)
+			Sleep(100);
+	}
+
+	BridgeLog("Stopping Discord IPC bridge");
+	for (int i = 0; i < MAX_IPC_INSTANCES; i++)
+	{
+		if (g_instances[i].active)
+			DestroyInstance(&g_instances[i], "bridge stopping");
+	}
+
+	IpcShutdown();
+}
+
+void StopBridge()
+{
+	InterlockedExchange(&g_bridgeStop, TRUE);
 }
 
 void CreateBridge()
 {
+	InterlockedExchange(&g_bridgeStop, FALSE);
+
 	BridgeLog("Checking if AF_UNIX sockets are supported");
-	switch (CheckAFUNIXSupport())
+	BRIDGE_AFUNIX support = CheckAFUNIXSupport();
+	switch (support)
 	{
 	case BRIDGE_AFUNIX_NOT_SUPPORTED:
 	{
@@ -419,126 +573,49 @@ void CreateBridge()
 	case BRIDGE_AFUNIX_SYSCALL_FALLBACK:
 	{
 		BridgeLog("AF_UNIX not supported, using syscall fallback");
-		WSACleanup();
-		BridgeLog("Using syscall fallback");
-		SC_CreateBridge();
-		return;
+		break;
 	}
 	case BRIDGE_AFUNIX_SUPPORTED:
 	{
-		BridgeLog("AF_UNIX sockets supported, using normal socket code");
+		BridgeLog("AF_UNIX sockets supported, using AF_UNIX socket code");
 		break;
 	}
 	default:
 		ExitBridge(1);
 	}
 
-	LPCTSTR lpszPipename = TEXT("\\\\.\\pipe\\discord-ipc-0");
-
-	HANDLE hTest = CreateFile(lpszPipename, GENERIC_READ, 0,
-							  NULL, OPEN_EXISTING, 0, NULL);
-	if (hTest != INVALID_HANDLE_VALUE)
+	HANDLE hInstance = CreateMutexA(NULL, FALSE, "rpc-bridge-ipc-bridge");
+	if (hInstance != NULL && GetLastError() == ERROR_ALREADY_EXISTS)
 	{
-		CloseHandle(hTest);
-		BridgeLog("Another bridge instance is already running (pipe %s exists)", lpszPipename);
+		BridgeLog("Another bridge instance is already running");
 		if (!RunningAsService)
-		{
-			MessageBox(hwnd, GetErrorMessage(),
-					   "Pipe already exists",
-					   MB_OK | MB_ICONSTOP);
-		}
+			MessageBox(hwnd, "Another bridge instance is already running.",
+					   "Pipe already exists", MB_OK | MB_ICONSTOP);
+		CloseHandle(hInstance);
 		ExitBridge(1);
 	}
 
-	HANDLE hPipe =
-		CreateNamedPipe("\\\\.\\pipe\\discord-ipc-0",
-						PIPE_ACCESS_DUPLEX,
-						PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-						PIPE_UNLIMITED_INSTANCES, BUFFER_LENGTH, BUFFER_LENGTH, 0, NULL);
-
-	if (hPipe == INVALID_HANDLE_VALUE)
+	const char *runtime = FindIPC();
+	if (runtime == NULL)
 	{
-		BridgeLog("Failed to create hPipe: %d", GetLastError());
+		BridgeLog("Failed to find IPC directory");
 		if (!RunningAsService)
-		{
-			MessageBox(hwnd, GetErrorMessage(),
-					   "Failed to create pipe",
-					   MB_OK | MB_ICONSTOP);
-		}
+			MessageBox(hwnd, "Failed to find IPC directory.",
+					   "Directory not found", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
 
-	BridgeLog("hPipe %s(%#x) created", lpszPipename, hPipe);
-
-Reconnect:
-	BridgeLog("Waiting for hPipe connection");
-	if (!ConnectNamedPipe(hPipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED)
+	if (!IpcInit(support))
 	{
-		/* The client may connect between pipe creation and ConnectNamedPipe; MSDN treats that as a successful connection. */
-		BridgeLog("Failed to connect to hPipe: %d", GetLastError());
+		BridgeLog("Failed to initialize socket transport");
 		if (!RunningAsService)
-			MessageBox(hwnd, GetErrorMessage(),
-					   NULL, MB_OK | MB_ICONSTOP);
-		ExitBridge(1);
-	}
-	BridgeLog("hPipe connected");
-
-	SOCKET hSocket = ConnectToSocket();
-	if (hSocket == INVALID_SOCKET)
-	{
-		BridgeLog("Failed to connect to socket");
-		if (!RunningAsService)
-		{
-			MessageBox(hwnd, "Failed to connect to socket",
-					   "Connection failed", MB_OK | MB_ICONSTOP);
-		}
+			MessageBox(hwnd, "Failed to initialize socket transport.",
+					   "Error", MB_OK | MB_ICONSTOP);
 		ExitBridge(1);
 	}
 
-	BridgeLog("Connected to Discord");
+	RunBridgeManager(runtime);
 
-	BRIDGE_THREAD bt = {hSocket, hPipe};
-
-	hIn = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)PipeBufferInThread, &bt, 0, NULL);
-	BridgeLog("Created IN thread %#lx", hIn);
-
-	hOut = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)PipeBufferOutThread, &bt, 0, NULL);
-	BridgeLog("Created OUT thread %#lx", hOut);
-
-	if (hIn == NULL || hOut == NULL)
-	{
-		BridgeLog("Failed to create threads: %s", GetErrorMessage());
-		if (!RunningAsService)
-			MessageBox(hwnd, GetErrorMessage(),
-					   "Failed to create threads", MB_OK | MB_ICONSTOP);
-		ExitBridge(1);
-	}
-
-	BridgeLog("Waiting for threads to exit");
-	WaitForSingleObject(hOut, INFINITE);
-	BridgeLog("OUT thread exited");
-
-	if (RetryNewConnection)
-	{
-		RetryNewConnection = FALSE;
-		BridgeLog("Retrying connection");
-
-		TerminateThread(hIn, 0);
-		TerminateThread(hOut, 0);
-
-		closesocket((SOCKET)hSocket);
-		CloseHandle(hOut);
-		CloseHandle(hIn);
-		/* reuse the same pipe instance so the pipe name never disappears,
-		 * closing it leaves a gap where the game fails to reconnect */
-		DisconnectNamedPipe(hPipe);
-		WSACleanup();
-		goto Reconnect;
-	}
-
-	WaitForSingleObject(hIn, INFINITE);
-	BridgeLog("IN thread exited");
-	closesocket((SOCKET)hSocket);
-	CloseHandle(hPipe);
-	WSACleanup();
+	if (hInstance != NULL)
+		CloseHandle(hInstance);
 }

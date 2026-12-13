@@ -47,6 +47,7 @@ void HandleSteam(int argc, char *argv[]);
 /* ====== Bridge ====== */
 char *getenv_custom(const char *name);
 void CreateBridge();
+void StopBridge();
 
 /* ====== Service ====== */
 BOOL StartBridgeService();
@@ -70,6 +71,7 @@ void DetectWine();
 BRIDGE_AFUNIX CheckAFUNIXSupport();
 
 /* ====== Logging ====== */
+void BridgeLogPrefix(char *prefix, size_t len);
 void BridgeLog(char const *fmt, ...);
 void BridgeLogRaw(char const *fmt, ...);
 void LogInit();

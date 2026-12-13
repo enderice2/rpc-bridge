@@ -66,15 +66,19 @@ static ULONGLONG GetElapsedMilliseconds(void)
 	return now - startTick;
 }
 
-void BridgeLog(char const *fmt, ...)
+void BridgeLogPrefix(char *prefix, size_t len)
 {
 	ULONGLONG elapsed = GetElapsedMilliseconds();
-
-	char prefix[48];
-	snprintf(prefix, sizeof(prefix), "[%lu-%lu.%03lu] ",
+	snprintf(prefix, len, "[%lu-%lu.%03lu] ",
 			 (unsigned long)GetCurrentProcessId(),
 			 (unsigned long)(elapsed / 1000),
 			 (unsigned long)(elapsed % 1000));
+}
+
+void BridgeLog(char const *fmt, ...)
+{
+	char prefix[48];
+	BridgeLogPrefix(prefix, sizeof(prefix));
 
 	mutex_lock();
 

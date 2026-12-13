@@ -7,7 +7,8 @@
 			],
 			"defines": [
 				"GIT_COMMIT",
-				"GIT_BRANCH"
+				"GIT_BRANCH",
+				"BRIDGE_DEBUG"
 			],
 			"cStandard": "c17",
 			"cppStandard": "gnu++17",

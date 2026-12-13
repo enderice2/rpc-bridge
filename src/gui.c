@@ -23,8 +23,6 @@ HANDLE hBridge = NULL;
 BOOL gIsUpdate = FALSE;
 static BOOL gLocalRunning = FALSE;
 static BRIDGE_UPDATER gInstalled = BRIDGE_NOT_INSTALLED;
-extern HANDLE hOut;
-extern HANDLE hIn;
 
 typedef struct
 {
@@ -166,14 +164,15 @@ static void StopLocalBridge(void)
 		return;
 
 	BridgeLog("Stopping local bridge");
-	if (hIn != NULL)
-		TerminateThread(hIn, 0);
-	if (hOut != NULL)
-		TerminateThread(hOut, 0);
+	StopBridge();
 
 	if (hBridge != NULL)
 	{
-		WaitForSingleObject(hBridge, INFINITE);
+		if (WaitForSingleObject(hBridge, 5000) == WAIT_TIMEOUT)
+		{
+			BridgeLog("Local bridge did not stop in time, terminating it");
+			TerminateThread(hBridge, 0);
+		}
 		CloseHandle(hBridge);
 		hBridge = NULL;
 	}
