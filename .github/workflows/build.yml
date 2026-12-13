@@ -27,7 +27,7 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-      - name: Build Dev Container and run tests
+      - name: Build Dev Container
         uses: devcontainers/ci@v0.3
         with:
           push: never
@@ -44,7 +44,7 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-      - name: Build Dev Container and run tests
+      - name: Build Dev Container
         uses: devcontainers/ci@v0.3
         with:
           push: never
