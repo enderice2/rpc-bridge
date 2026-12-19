@@ -32,7 +32,7 @@ jobs:
         uses: devcontainers/ci@v0.3
         with:
           push: never
-          runCmd: BRIDGE_DEBUG=0 make build
+          runCmd: BRIDGE_DEBUG=0 make dist
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
@@ -50,7 +50,7 @@ jobs:
         uses: devcontainers/ci@v0.3
         with:
           push: never
-          runCmd: BRIDGE_DEBUG=1 make build
+          runCmd: BRIDGE_DEBUG=1 make dist
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
