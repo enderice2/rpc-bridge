@@ -11,7 +11,9 @@ Before proceeding with the installation, you need to set up a **LaunchAgent** du
 - Open the archive and make the `launchd.sh` script executable by doing: `chmod +x launchd.sh`.
 - To **install** the LaunchAgent, run `./launchd.sh install` and to **remove** it simply run `./launchd.sh remove`.
 
-The script will add a LaunchAgent to your user, that will symlink the `$TMPDIR` directory to `/tmp/rpc-bridge/tmpdir`.
+The script will add a LaunchAgent to your user, that will symlink the `$TMPDIR` directory to `~/Library/Application Support/rpc-bridge/tmpdir`.
+
+If you already installed an older LaunchAgent, run `./launchd.sh remove` and then `./launchd.sh install` again after upgrading, so that it uses the new location.
 
 ## Video Tutorial on how to install the LaunchAgent + bridge inside CrossOver
 

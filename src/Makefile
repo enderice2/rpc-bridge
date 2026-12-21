@@ -29,6 +29,7 @@ LDFLAGS := \
 	-lgdi32 \
 	-lws2_32 \
 	-lversion \
+	-ladvapi32 \
 	-Wl,--export-all-symbols
 
 WARNFLAGS := \
