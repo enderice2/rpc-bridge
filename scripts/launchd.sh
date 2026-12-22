@@ -44,7 +44,8 @@ ln -s "\$TMPDIR" "\$TARGET_DIR"" > "$SCRIPT"
     if [ -f "$AGENT" ]; then
         rm -f "$AGENT"
     fi
-    echo "<?xml version="1.0" encoding="UTF-8"?>
+    cat > "$AGENT" <<PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST File Format//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
     <dict>
@@ -57,7 +58,8 @@ ln -s "\$TMPDIR" "\$TARGET_DIR"" > "$SCRIPT"
         <key>RunAtLoad</key>
         <true />
     </dict>
-</plist>" > "$AGENT"
+</plist>
+PLIST_EOF
     launchctl load "$AGENT"
     echo "LaunchAgent has been installed."
 }
