@@ -144,67 +144,6 @@ char *getenv_custom(const char *name)
 	return NULL;
 }
 
-/**
- * Check that an IPC directory exists and is safe to connect into: it must be
- * a directory owned by the current user and, optionally, not writable by
- * anybody else.
- */
-static BOOL IsIpcDirectoryUsable(const char *path, BOOL requirePrivate)
-{
-#ifdef BRIDGE_DEBUG
-	BridgeLog("Checking IPC directory %s (requirePrivate=%d)", path, requirePrivate);
-#endif
-
-	DWORD dwAttrib = GetFileAttributes(path);
-	if (dwAttrib == INVALID_FILE_ATTRIBUTES || !(dwAttrib & FILE_ATTRIBUTE_DIRECTORY))
-	{
-		BridgeLog("IPC directory does not exist: %s", path);
-		return FALSE;
-	}
-
-	if (!PathIsOwnedByCurrentUser(path))
-	{
-		BridgeLog("Refusing IPC directory %s: it is not owned by the current user", path);
-		return FALSE;
-	}
-
-	if (requirePrivate && !PathIsSafeDirectory(path))
-	{
-		BridgeLog("Refusing IPC directory %s: it is writable by other users", path);
-		return FALSE;
-	}
-
-#ifdef BRIDGE_DEBUG
-	BridgeLog("IPC directory %s is usable", path);
-#endif
-	return TRUE;
-}
-
-/**
- * Check that a path and its parent directory are safe to connect into: they
- * must be owned by the current user and not writable by anybody else.
- */
-static BOOL IsIpcPathUsable(const char *path)
-{
-	if (!IsIpcDirectoryUsable(path, TRUE))
-		return FALSE;
-
-	char parent[512];
-	snprintf(parent, sizeof(parent), "%s", path);
-	char *slash = strrchr(parent, '/');
-	if (slash != NULL)
-	{
-		if (slash == parent)
-			slash[1] = '\0';
-		else
-			*slash = '\0';
-		if (!IsIpcDirectoryUsable(parent, TRUE))
-			return FALSE;
-	}
-
-	return TRUE;
-}
-
 const char *FindIPC()
 {
 	/* if "BRIDGE_RPC_PATH" is set, return it instead */
@@ -213,20 +152,7 @@ const char *FindIPC()
 		return path;
 
 	if (IsLinux)
-	{
-		const char *runtime = getenv_custom("XDG_RUNTIME_DIR");
-#ifdef BRIDGE_DEBUG
-		BridgeLog("XDG_RUNTIME_DIR: %s", runtime ? runtime : "(not set)");
-#endif
-		if (runtime != NULL && IsIpcDirectoryUsable(runtime, TRUE))
-			return runtime;
-
-		BridgeLog("XDG_RUNTIME_DIR is missing or unsafe: %s", runtime ? runtime : "(not set)");
-		if (!RunningAsService)
-			MessageBox(hwnd, "XDG_RUNTIME_DIR is not set or is not safe.",
-					   "Directory not found", MB_OK | MB_ICONSTOP);
-		ExitBridge(1);
-	}
+		return getenv_custom("XDG_RUNTIME_DIR");
 
 	/**
 	 * The LaunchAgent links the per-user TMPDIR into the user's home
@@ -241,13 +167,17 @@ const char *FindIPC()
 	if (home != NULL && home[0] == '/')
 	{
 		snprintf(homeIpc, sizeof(homeIpc), "%s/Library/Application Support/rpc-bridge/tmpdir", home);
-		if (IsIpcPathUsable(homeIpc))
+		DWORD dwAttrib = GetFileAttributes(homeIpc);
+		if (dwAttrib != INVALID_FILE_ATTRIBUTES && (dwAttrib & FILE_ATTRIBUTE_DIRECTORY))
 		{
 #ifdef BRIDGE_DEBUG
 			BridgeLog("Using LaunchAgent IPC directory: %s", homeIpc);
 #endif
 			return homeIpc;
 		}
+#ifdef BRIDGE_DEBUG
+		BridgeLog("LaunchAgent IPC directory does not exist: %s", homeIpc);
+#endif
 	}
 	else
 		BridgeLog("HOME is not set or not an absolute path, skipping LaunchAgent IPC directory");
@@ -263,13 +193,14 @@ const char *FindIPC()
 	runtime = "/tmp/rpc-bridge/tmpdir";
 	BridgeLog("IPC directory not set, fallback to /tmp/rpc-bridge/tmpdir");
 
-	if (!IsIpcPathUsable(runtime))
+	DWORD dwAttrib = GetFileAttributes(runtime);
+	if (dwAttrib == INVALID_FILE_ATTRIBUTES || !(dwAttrib & FILE_ATTRIBUTE_DIRECTORY))
 	{
-		BridgeLog("IPC directory is missing or unsafe: %s. Check the github guide on how to install the launchd service.", runtime);
+		BridgeLog("IPC directory does not exist: %s. Check the github guide on how to install the launchd service.", runtime);
 
 		if (!RunningAsService)
 		{
-			int result = MessageBox(hwnd, "IPC directory does not exist or is not safe\nDo you want to open the installation guide?",
+			int result = MessageBox(hwnd, "IPC directory does not exist\nDo you want to open the installation guide?",
 									"Directory not found",
 									MB_YESNO | MB_ICONSTOP);
 			if (result == IDYES)
@@ -278,6 +209,7 @@ const char *FindIPC()
 		ExitBridge(1);
 	}
 
+	BridgeLog("warning: using legacy IPC directory %s; reinstall the LaunchAgent to use the per-user path", runtime);
 	return runtime;
 }
 

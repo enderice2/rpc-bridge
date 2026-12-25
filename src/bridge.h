@@ -66,8 +66,6 @@ void CreateGUI();
 VOID ExitBridge(UINT uExitCode);
 BRIDGE_VERSION GetFileVersion(LPCSTR Path);
 BOOL FileExists(LPCTSTR szPath);
-BOOL PathIsOwnedByCurrentUser(const char *path);
-BOOL PathIsSafeDirectory(const char *path);
 const char *CustomRPCPath();
 LPTSTR GetErrorMessage();
 void DetectWine();

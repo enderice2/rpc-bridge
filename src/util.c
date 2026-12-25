@@ -1,23 +1,9 @@
 #include <windows.h>
 #include <winuser.h>
-#include <aclapi.h>
-#include <sddl.h>
 #include <assert.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 #include "bridge.h"
-
-/**
- * Access rights that would let another user tamper with a path: replace or
- * create entries, change its ACL/owner, or delete it. Note that
- * STANDARD_RIGHTS_WRITE is deliberately not listed: like the READ and EXECUTE
- * variants it is only READ_CONTROL, which every ACE carries.
- */
-#define UNSAFE_ACCESS_MASK                                            \
-	(GENERIC_WRITE | GENERIC_ALL | DELETE | WRITE_DAC | WRITE_OWNER | \
-	 FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA |             \
-	 FILE_WRITE_ATTRIBUTES | FILE_DELETE_CHILD)
 
 char *(*CDECL wine_get_unix_file_name)(LPCWSTR);
 WCHAR *(*CDECL wine_get_dos_file_name)(LPCSTR);
@@ -67,138 +53,6 @@ BOOL FileExists(LPCTSTR szPath)
 	DWORD dwAttrib = GetFileAttributes(szPath);
 	return (dwAttrib != INVALID_FILE_ATTRIBUTES &&
 			!(dwAttrib & FILE_ATTRIBUTE_DIRECTORY));
-}
-
-/* Returns a heap-allocated copy of the SID of the user running this process, or NULL on failure. */
-static PSID GetProcessUserSid(void)
-{
-	HANDLE tHandle = NULL;
-	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tHandle))
-		return NULL;
-
-	DWORD retLength = 0;
-	GetTokenInformation(tHandle, TokenUser, NULL, 0, &retLength);
-
-	TOKEN_USER *user = (TOKEN_USER *)malloc(retLength);
-	PSID pSid1 = NULL;
-	if (user != NULL && GetTokenInformation(tHandle, TokenUser, user, retLength, &retLength))
-	{
-		DWORD sidSize = GetLengthSid(user->User.Sid);
-		pSid1 = malloc(sidSize);
-		if (pSid1 != NULL && !CopySid(sidSize, pSid1, user->User.Sid))
-		{
-			free(pSid1);
-			pSid1 = NULL;
-		}
-	}
-
-	if (user != NULL)
-		free(user);
-	CloseHandle(tHandle);
-	return pSid1;
-}
-
-static BOOL IsLocalSystemSid(PSID pSid)
-{
-	PSID system = NULL;
-	BOOL isSystem = FALSE;
-	if (ConvertStringSidToSidA("S-1-5-18", &system))
-	{
-		isSystem = EqualSid(pSid, system);
-		LocalFree(system);
-	}
-	return isSystem;
-}
-
-/**
- * A DACL is private when nobody except the current user (and local system)
- * can write to, delete, or re-permission the object.
- */
-static BOOL IsPrivateDacl(PACL dacl, PSID user)
-{
-	if (dacl == NULL)
-		return FALSE;
-
-	ACL_SIZE_INFORMATION info;
-	if (!GetAclInformation(dacl, &info, sizeof(info), AclSizeInformation))
-		return FALSE;
-
-	for (DWORD i = 0; i < info.AceCount; i++)
-	{
-		ACCESS_ALLOWED_ACE *pAce = NULL;
-		if (!GetAce(dacl, i, (LPVOID *)&pAce))
-			return FALSE;
-
-		if (pAce->Header.AceType != ACCESS_ALLOWED_ACE_TYPE)
-			continue;
-		if ((pAce->Mask & UNSAFE_ACCESS_MASK) == 0)
-			continue;
-
-		PSID pSid = (PSID)&pAce->SidStart;
-		if (EqualSid(pSid, user) || IsLocalSystemSid(pSid))
-			continue;
-
-		char *sidString = NULL;
-		ConvertSidToStringSidA(pSid, &sidString);
-		BridgeLog("Path is writable by another SID: %s", sidString ? sidString : "unknown");
-		LocalFree(sidString);
-		return FALSE;
-	}
-
-	return TRUE;
-}
-
-BOOL PathIsOwnedByCurrentUser(const char *path)
-{
-	PSID user = GetProcessUserSid();
-	if (user == NULL)
-	{
-		BridgeLog("Failed to get the current user SID: %s", GetErrorMessage());
-		return FALSE;
-	}
-
-	PSID owner = NULL;
-	PSECURITY_DESCRIPTOR sd = NULL;
-	DWORD err = GetNamedSecurityInfoA((LPSTR)path, SE_FILE_OBJECT,
-									  OWNER_SECURITY_INFORMATION,
-									  &owner, NULL, NULL, NULL, &sd);
-	BOOL owned = (err == ERROR_SUCCESS && owner != NULL && EqualSid(owner, user));
-
-	if (err != ERROR_SUCCESS)
-		BridgeLog("Failed to read the owner of %s: %lu", path, err);
-
-	LocalFree(sd);
-	free(user);
-	BridgeLog("%s: owned by current user = %d", path, owned);
-	return owned;
-}
-
-BOOL PathIsSafeDirectory(const char *path)
-{
-	PSID user = GetProcessUserSid();
-	if (user == NULL)
-	{
-		BridgeLog("Failed to get the current user SID: %s", GetErrorMessage());
-		return FALSE;
-	}
-
-	PSID owner = NULL;
-	PACL dacl = NULL;
-	PSECURITY_DESCRIPTOR sd = NULL;
-	DWORD err = GetNamedSecurityInfoA((LPSTR)path, SE_FILE_OBJECT,
-									  OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-									  &owner, NULL, &dacl, NULL, &sd);
-
-	BOOL safe = (err == ERROR_SUCCESS && owner != NULL && EqualSid(owner, user) &&
-				 IsPrivateDacl(dacl, user));
-
-	if (err != ERROR_SUCCESS)
-		BridgeLog("Failed to read the security descriptor of %s: %lu", path, err);
-
-	LocalFree(sd);
-	free(user);
-	BridgeLog("%s: safe directory = %d", path, safe);
-	return safe;
 }
 
 const char *CustomRPCPath()
