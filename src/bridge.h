@@ -66,6 +66,7 @@ void CreateGUI();
 VOID ExitBridge(UINT uExitCode);
 BRIDGE_VERSION GetFileVersion(LPCSTR Path);
 BOOL FileExists(LPCTSTR szPath);
+const char *CustomRPCPath();
 LPTSTR GetErrorMessage();
 void DetectWine();
 BRIDGE_AFUNIX CheckAFUNIXSupport();
