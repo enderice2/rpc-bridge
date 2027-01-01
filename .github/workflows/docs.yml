@@ -39,7 +39,15 @@ jobs:
           path: .cache
           restore-keys: |
             mkdocs-material-
+
       - run: pip install mkdocs-material
+
       - run: pip install mkdocs-video
-        if: github.event_name != 'pull_request'
-      - run: mkdocs gh-deploy --force
+
+      - name: Build documentation
+        if: github.event_name == 'pull_request'
+        run: mkdocs build
+        
+      - name: Deploy documentation
+        if: github.event_name == 'push'
+        run: mkdocs gh-deploy --force
