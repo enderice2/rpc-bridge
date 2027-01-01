@@ -73,7 +73,7 @@ The steps for MacOS are almost the same, but due to the way `$TMPDIR` works, you
 - Open the archive and make the `launchd.sh` script executable by doing: `chmod +x launchd.sh`
 - To **install** the LaunchAgent, run `./launchd.sh install` and to **remove** it simply run `./launchd.sh remove`.
 
-The script will add a LaunchAgent to your user, that will symlink the `$TMPDIR` directory to `/tmp/rpc-bridge/tmpdir`.
+The script will add a LaunchAgent to your user, that will symlink the `$TMPDIR` directory to `~/Library/Application Support/rpc-bridge/tmpdir`.
 
 *Note: You will need to launch the `bridge.exe` file manually in Wine at least once for it to register and launch automatically the next time.*
 

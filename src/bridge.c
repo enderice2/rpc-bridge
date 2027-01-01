@@ -112,6 +112,24 @@ char *getenv_custom(const char *name)
 	}
 	BridgeLog("GetEnvironmentVariable(\"%s\", ...) failed: %d", name, GetLastError());
 
+	/**
+	 * Since ver 10.19, Wine prefixes some host variables (PATH, HOME, XDG_*, ...)
+	 * with "WINE_HOST_" when it imports them into the Windows environment.
+	 *
+	 * https://gitlab.winehq.org/wine/wine/-/blob/master/dlls/ntdll/unix/env.c#L327-342
+	 */
+	{
+		char hostedName[64];
+		snprintf(hostedName, sizeof(hostedName), "WINE_HOST_%s", name);
+		ret = GetEnvironmentVariable(hostedName, lpBuffer, sizeof(lpBuffer));
+		if (ret != 0)
+		{
+			BridgeLog("GetEnvironmentVariable(\"%s\", ...) -> \"%s\"", hostedName, lpBuffer);
+			return lpBuffer;
+		}
+		BridgeLog("GetEnvironmentVariable(\"%s\", ...) failed: %d", hostedName, GetLastError());
+	}
+
 	/* if the name is "XDG_RUNTIME_DIR", return "/run/user/1000", not ideal but it should work */
 	if (IsLinux)
 	{
@@ -128,13 +146,50 @@ char *getenv_custom(const char *name)
 
 const char *FindIPC()
 {
+	/* if "BRIDGE_RPC_PATH" is set, return it instead */
+	const char *path = CustomRPCPath();
+	if (path != NULL)
+		return path;
+
 	if (IsLinux)
 		return getenv_custom("XDG_RUNTIME_DIR");
 
+	/**
+	 * The LaunchAgent links the per-user TMPDIR into the user's home
+	 * directory, so that the bridge never has to trust a shared path such
+	 * as /tmp (GHSA-q46r-579g-65p4).
+	 */
+	static char homeIpc[512];
+	const char *home = getenv_custom("HOME");
+#ifdef BRIDGE_DEBUG
+	BridgeLog("HOME: %s", home ? home : "(not set)");
+#endif
+	if (home != NULL && home[0] == '/')
+	{
+		snprintf(homeIpc, sizeof(homeIpc), "%s/Library/Application Support/rpc-bridge/tmpdir", home);
+		DWORD dwAttrib = GetFileAttributes(homeIpc);
+		if (dwAttrib != INVALID_FILE_ATTRIBUTES && (dwAttrib & FILE_ATTRIBUTE_DIRECTORY))
+		{
+#ifdef BRIDGE_DEBUG
+			BridgeLog("Using LaunchAgent IPC directory: %s", homeIpc);
+#endif
+			return homeIpc;
+		}
+#ifdef BRIDGE_DEBUG
+		BridgeLog("LaunchAgent IPC directory does not exist: %s", homeIpc);
+#endif
+	}
+	else
+		BridgeLog("HOME is not set or not an absolute path, skipping LaunchAgent IPC directory");
+
 	const char *runtime = getenv_custom("TMPDIR");
+#ifdef BRIDGE_DEBUG
+	BridgeLog("TMPDIR: %s", runtime ? runtime : "(not set)");
+#endif
 	if (runtime != NULL)
 		return runtime;
 
+	/* Legacy location used by older LaunchAgent installations. */
 	runtime = "/tmp/rpc-bridge/tmpdir";
 	BridgeLog("IPC directory not set, fallback to /tmp/rpc-bridge/tmpdir");
 
@@ -154,6 +209,7 @@ const char *FindIPC()
 		ExitBridge(1);
 	}
 
+	BridgeLog("warning: using legacy IPC directory %s; reinstall the LaunchAgent to use the per-user path", runtime);
 	return runtime;
 }
 

@@ -55,6 +55,18 @@ BOOL FileExists(LPCTSTR szPath)
 			!(dwAttrib & FILE_ATTRIBUTE_DIRECTORY));
 }
 
+const char *CustomRPCPath()
+{
+	static char lpBuffer[MAX_PATH];
+	DWORD ret = GetEnvironmentVariable("BRIDGE_RPC_PATH", lpBuffer, sizeof(lpBuffer));
+	if (ret != 0)
+	{
+		BridgeLog("Custom path: %s", lpBuffer);
+		return lpBuffer;
+	}
+	return NULL;
+}
+
 LPTSTR GetErrorMessage()
 {
 	DWORD err = GetLastError();
