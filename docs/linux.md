@@ -43,9 +43,11 @@ There are two ways to install the bridge on Steam.
 This method is recommended because it's easier to manage.
 
 - Right click on the game and select `Properties`.
-- Under `Set Launch Options`, add the following:
+- On the `General` page, under `Launch Options`, add `/path/to/bridge.sh %command%`:
     - ![bridge.sh](assets/steam_script.png "Set Launch Options to the path of the bridge.sh")  
 <sup><sub>Of course, you need to replace `/path/to/bridge.sh` with the actual path to the script.</sub></sup>
+
+Already have launch options there? Keep a single `%command%`, for example `PROTON_LOG=1 /path/to/bridge.sh %command% -windowed`. See [what goes before and after `%command%`](https://steamvaults.org/blog/steam-game-launch-options-not-universal#percent-command).
 
 !!! info "Note"
 

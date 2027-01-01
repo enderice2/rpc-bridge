@@ -49,7 +49,7 @@ PROTON_DISCORD_BRIDGE=1 %command%
 #### Steam
 
 - Right click on the game and select `Properties`.
-- Under `Set Launch Options`, add the following:
+- On the `General` page, under `Launch Options`, add `/path/to/bridge.sh %command%`:
     - ![bridge.sh](docs/assets/steam_script.png "Set Launch Options to the path of the bridge.sh")
 - The `bridge.sh` script must be in the same directory as `bridge.exe`.
 
